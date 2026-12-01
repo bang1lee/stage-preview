@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="studio/studio.css?v=20261201a">
+<link rel="stylesheet" href="studio/studio.css?v=20261202a">
 <style>
 :root{
   --bg:#f4f1ec; --panel:#ffffff; --ink:#1f1d1a; --muted:#6b665e; --line:#e3ded5;
@@ -367,10 +367,10 @@ import {
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap, inFormation, visibility, reduceHidden, compareFormations,
 } from './core.js?v=20261201f';
-import { createLightingEngine } from './studio/lighting-engine.js?v=20261201a';
-import { createCameraRig } from './studio/camera-rig.js?v=20261201a';
-import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261201a';
-import { createStudioController } from './studio/studio-ui.js?v=20261201a';
+import { createLightingEngine } from './studio/lighting-engine.js?v=20261202a';
+import { createCameraRig } from './studio/camera-rig.js?v=20261202a';
+import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261202a';
+import { createStudioController } from './studio/studio-ui.js?v=20261202a';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -1640,6 +1640,11 @@ const typing = () => { const a = document.activeElement; return a && (a.tagName 
 window.addEventListener('keydown', (e) => {
   if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON' && studioUI && studioUI.state.monitorOpen && studioUI.isStudio()) {
+    studioUI.togglePlayback();
+    e.preventDefault();
+    return;
+  }
   if (studioUI && (k === '1' || k === '2' || k === '3')) {
     studioUI.selectCamera('cam' + k, { setPgm: true });
     e.preventDefault();

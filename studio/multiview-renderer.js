@@ -1,6 +1,6 @@
 import { clamp, wbShiftRgb } from './optics.js';
 
-function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgKelvin }) {
+function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgKelvin, isMainPgm, cueHud }) {
   const guides = camCfg.guides || {};
   const padX = Math.round(w * 0.05);
   const padY = Math.round(h * 0.05);
@@ -98,11 +98,41 @@ function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgK
     : `${camCfg.label} · ${camCfg.name} [${statusTag}]`;
   ctx.fillText(titleTxt, barH * 1.05, barH / 2 + 0.5);
 
+  let rightCursor = w - 8;
+  if (isMainPgm && cueHud) {
+    if (cueHud.recording) {
+      ctx.font = `800 ${Math.max(9, Math.round(fontSize * 0.92))}px "Noto Sans KR", ui-sans-serif, sans-serif`;
+      const txt = '● REC';
+      const tw = ctx.measureText(txt).width + 12;
+      ctx.fillStyle = 'rgba(229, 72, 77, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(rightCursor - tw, barH * 0.16, tw, barH * 0.68, 4);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, rightCursor - tw / 2, barH / 2 + 0.5);
+      rightCursor -= tw + 6;
+    } else if (cueHud.nextCamLabel && Number.isFinite(cueHud.countdownSec) && cueHud.countdownSec <= 4.0) {
+      ctx.font = `700 ${Math.max(9, Math.round(fontSize * 0.88))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const txt = `NEXT ${cueHud.nextCamLabel} · ${cueHud.countdownSec.toFixed(1)}s`;
+      const tw = ctx.measureText(txt).width + 12;
+      ctx.fillStyle = 'rgba(224, 159, 62, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(rightCursor - tw, barH * 0.16, tw, barH * 0.68, 4);
+      ctx.fill();
+      ctx.fillStyle = '#131519';
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, rightCursor - tw / 2, barH / 2 + 0.5);
+      rightCursor -= tw + 6;
+    }
+  }
+
   if (camCfg.modulation?.enabled && camCfg.modulation.mode !== 'static') {
+    ctx.font = `700 ${fontSize}px "Noto Sans KR", ui-sans-serif, sans-serif`;
     const modText = 'MOD';
     ctx.textAlign = 'right';
     ctx.fillStyle = '#3ee0d0';
-    ctx.fillText(modText, w - 8, barH / 2 + 0.5);
+    ctx.fillText(modText, rightCursor, barH / 2 + 0.5);
   }
 
   // 하단 광학/심도 계측 바
@@ -134,6 +164,27 @@ export function createMultiviewRenderer({ THREE }) {
   const prevScissor = new THREE.Vector4();
   const viewSize = new THREE.Vector2();
 
+  // PGM 디졸브(mix) 전환용 오프스크린 버퍼
+  const prevPgmRaw = document.createElement('canvas');
+  const mixFreeze = document.createElement('canvas');
+  let mixActive = false;
+  let mixStartMs = 0;
+  let mixDurMs = 450;
+
+  function triggerMixTransition(durationMs = 450) {
+    if (prevPgmRaw.width < 16 || prevPgmRaw.height < 16) return;
+    mixFreeze.width = prevPgmRaw.width;
+    mixFreeze.height = prevPgmRaw.height;
+    const fctx = mixFreeze.getContext('2d');
+    if (fctx) {
+      fctx.clearRect(0, 0, mixFreeze.width, mixFreeze.height);
+      fctx.drawImage(prevPgmRaw, 0, 0);
+      mixActive = true;
+      mixStartMs = performance.now();
+      mixDurMs = clamp(durationMs, 120, 2000);
+    }
+  }
+
   function render({
     enabled,
     renderer,
@@ -144,6 +195,7 @@ export function createMultiviewRenderer({ THREE }) {
     activeCamId,
     pgmCamId,
     targets, // [{ canvas, camId, isPgm }]
+    cueHud = null,
     baseExposure = 1.05,
     onBeforeCapture = null,
     onAfterCapture = null,
@@ -220,6 +272,34 @@ export function createMultiviewRenderer({ THREE }) {
             canvas.width,
             canvas.height
           );
+
+          const isMainPgm = Boolean(item.isMainPgm);
+          if (isMainPgm) {
+            if (mixActive) {
+              const progress = (performance.now() - mixStartMs) / mixDurMs;
+              if (progress >= 1) {
+                mixActive = false;
+              } else {
+                ctx.save();
+                ctx.globalAlpha = clamp(1 - progress, 0, 1);
+                ctx.drawImage(mixFreeze, 0, 0, canvas.width, canvas.height);
+                ctx.restore();
+              }
+            }
+            // 다음 mix 전환을 위해 현재 합성 전 raw 또는 최신 프레임을 보존하려면:
+            if (!mixActive) {
+              if (prevPgmRaw.width !== canvas.width || prevPgmRaw.height !== canvas.height) {
+                prevPgmRaw.width = canvas.width;
+                prevPgmRaw.height = canvas.height;
+              }
+              const pctx = prevPgmRaw.getContext('2d');
+              if (pctx) {
+                pctx.clearRect(0, 0, prevPgmRaw.width, prevPgmRaw.height);
+                pctx.drawImage(canvas, 0, 0);
+              }
+            }
+          }
+
           const snap = cameraRig.getOpticsSnapshot(item.camId);
           drawFramingOverlay(ctx, canvas.width, canvas.height, {
             camCfg,
@@ -227,6 +307,8 @@ export function createMultiviewRenderer({ THREE }) {
             isPgm,
             isSelected,
             avgKelvin,
+            isMainPgm,
+            cueHud,
           });
         }
       }
@@ -241,5 +323,5 @@ export function createMultiviewRenderer({ THREE }) {
     }
   }
 
-  return { render };
+  return { render, triggerMixTransition };
 }

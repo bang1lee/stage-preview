@@ -14,8 +14,9 @@
 | `studio/optics.js` | 센서 프리셋, 초점거리→화각/배율, DoF(과초점·근/원거리), 샷 분류 및 한국어 설명, Kelvin→RGB, WB 색편향, 2D/인물별 조도·역광 영향도 계산, PTZ 모듈레이션 커브 | 없음 (순수 JS, Node 테스트 가능) |
 | `studio/lighting-engine.js` | 트러스 바, 최대 8개 조명 기구(Spot/Wash/Back/Cyc), 커스텀 GLSL 볼류메트릭 빔 콘, 스마트 섀도우 버짓(최대 3개), 조도 히트맵 오버레이, 씬 프리셋 | `three`, `studio/optics.js` |
 | `studio/camera-rig.js` | PTZ 3채널(`cam1`, `cam2`, `cam3`) 3D 바디, 화각 프러스텀 & 바닥 커버리지, 부드러운 PTZ 댐핑, 원클릭 샷 프리셋, 뷰 모듈레이팅 루프 | `three`, `studio/optics.js` |
-| `studio/multiview-renderer.js` | 단일 `WebGLRenderer` Scissor/Viewport 재사용 멀티뷰 캡처(PGM + CAM 1~3), 에디터 헬퍼 자동 숨김/복구, WB·심도 룩 힌트, 2D 벡터 프레이밍 가이드(삼분할/세이프존/센터/헤드룸/HUD) | `studio/optics.js` |
-| `studio/studio-ui.js` | 우측 멀티뷰 모니터 도크, 좌측 미니 조명 설계 패널, 역할 권한 분리(방송실 vs 일반팀), JSON/URL 프리셋 저장·불러오기·공유 | `studio/*` |
+| `studio/multiview-renderer.js` | 단일 `WebGLRenderer` Scissor/Viewport 재사용 멀티뷰 캡처(PGM + CAM 1~3), 디졸브(`mix`) 전환, 에디터 헬퍼 자동 숨김/복구, 2D 벡터 프레이밍 가이드 & 큐 HUD | `studio/optics.js` |
+| `studio/cue-sheet.js` | 타임코드 파싱/포맷, CSV/파이프/JSON 큐시트 파서·내보내기, 활성/다음 큐 타임라인 계산, 파형 피크 추출, 48초 리허설 데모 원음 WAV 생성 | 없음 (순수 JS, Node 테스트 가능) |
+| `studio/studio-ui.js` | 우측 멀티뷰 모니터 도크(`PTZ` / `음악·큐시트` 탭, `<audio>`+파형+REC 스위칭 기록), 좌측 미니 조명 설계 패널, 역할 권한 분리, JSON/URL 프리셋 저장 | `studio/*` |
 | `studio/studio.css` | 다크 방송실 컨트롤 룸 스타일, `#app.monitor-open` 3컬럼 반응형 레이아웃 | 없음 |
 | `index.html` | 기존 합창 무대 UI/3D 씬/Apps Script 팀 흐름 + WebGL 톤매핑/안개 + `studio/*` 연결 브리지 | `core.js`, `studio/*` |
 

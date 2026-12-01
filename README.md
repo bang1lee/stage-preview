@@ -101,8 +101,10 @@ python -m http.server 8765
   - `studio/optics.js` — 센서 프리셋, 화각·배율·피사계 심도(DoF)·프레이밍 설명, Kelvin→RGB, WB 색편향, 조도·역광 영향도 계산, PTZ 모듈레이션 커브 (`npm test`에 포함)
   - `studio/lighting-engine.js` — 무대 트러스 3열, 조명 기구 최대 8대(Spot/Wash/Back/Cyc), 볼류메트릭 빔 콘, 2D 조도 히트맵, 조명 씬 프리셋 5종
   - `studio/camera-rig.js` — PTZ 3채널(`CAM 1~3`), 3D 화각 프러스텀/커버리지, 조이스틱/슬라이더/샷 프리셋/설치 위치 프리셋, 뷰 모듈레이팅
-  - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학 HUD)
-  - `studio/studio-ui.js`, `studio/studio.css` — 우측 토글 멀티뷰 모니터 도크, 좌측 미니 조명 설계 툴, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
+  - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 디졸브(`mix`) 전환, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학/큐 HUD)
+  - `studio/cue-sheet.js` — 시간 코드 파싱, 텍스트/CSV/JSON 큐시트 가져오기·내보내기, 파형 피크 추출, 내장 48초 리허설 데모 원음 WAV 생성기
+  - `studio/studio-ui.js`, `studio/studio.css` — 우측 토글 멀티뷰 모니터 도크(`PTZ · 화각/심도` / `음악 · 큐시트` 탭, 원음 업로드·파형 시크·자동/REC 스위칭 시뮬레이션), 좌측 미니 조명 설계 툴, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
+- **큐시트 텍스트 포맷 예시**: `00:07.5, CAM2, 피아노, 따뜻한 음악회, mix, 피아노 도입 반주` (`Space` 재생/일시정지, `1/2/3` 스위칭 및 `REC` 실시간 기록 지원)
 - **설계/의도 문서**: [docs/intent/studio-lighting-ptz.md](docs/intent/studio-lighting-ptz.md), [docs/architecture-roadmap.md](docs/architecture-roadmap.md)
 
 ## 배포된 GitHub Pages 웹앱 (`bang1lee/stage-preview`)
