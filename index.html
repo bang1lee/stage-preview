@@ -76,6 +76,28 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 #legend{right:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;border-radius:10px;padding:8px 12px;font-size:13px}
 #tip{position:absolute;pointer-events:none;background:rgba(0,0,0,.8);color:#fff;font-size:13px;padding:5px 9px;border-radius:6px;display:none;white-space:nowrap;z-index:3}
 #panelToggle{display:none}
+#helpBtns{margin:0 0 6px}
+.intro{margin:0 0 10px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:20;padding:16px}
+.modal[hidden]{display:none}
+.modal-card{background:var(--panel);color:var(--ink);border-radius:14px;max-width:680px;width:100%;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.modal-head h2{margin:0;font-size:19px}
+.modal-body{overflow-y:auto;padding:6px 20px 20px;line-height:1.65;font-size:14.5px}
+.modal-body h3{font-size:15.5px;margin:18px 0 6px}
+.modal-body ul,.modal-body ol{padding-left:20px;margin:4px 0}
+.modal-body li{margin:3px 0}
+.modal-body p{margin:6px 0}
+#tour{position:fixed;inset:0;z-index:30}
+#tour[hidden]{display:none}
+#tourSpot{position:fixed;border-radius:12px;box-shadow:0 0 0 9999px rgba(10,8,6,.62);outline:3px solid #ffd23f;transition:all .25s ease;pointer-events:none}
+#tourSpot.none{box-shadow:0 0 0 9999px rgba(10,8,6,.62);outline:none;width:0!important;height:0!important}
+#tourCard{position:fixed;width:min(360px,calc(100vw - 32px));background:var(--panel);color:var(--ink);border-radius:14px;padding:16px 18px 14px;box-shadow:0 16px 50px rgba(0,0,0,.45);transition:top .25s ease,left .25s ease}
+#tourCard h3{margin:2px 0 6px;font-size:17px}
+#tourCard p{margin:0 0 12px;line-height:1.6;font-size:14.5px}
+.tour-step{font-size:12px;color:var(--muted);font-weight:600}
+.tour-btns{display:flex;gap:6px;align-items:center}
+.tour-btns .sp{flex:1}
 @media (max-width: 760px){
   #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
   #view,#panel{min-width:0}
@@ -102,34 +124,36 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
   <aside id="panel">
     <h1>무대 미리보기</h1>
     <p class="sub">12/25 크리스마스 특별 음악회 · 우리 팀이 서는 모습</p>
+    <div class="row" id="helpBtns"><button id="openHelp">도움말</button><button id="openTour">튜토리얼 다시 보기</button></div>
+    <p class="hint intro">우리 팀 인원과 배치를 넣으면 계단에 서는 모습을 3D로 미리 볼 수 있어요. 객석에서 얼굴이 가려지는 사람이 없도록 자동으로 세워 줘요.</p>
 
-    <section>
+    <section id="secPeople">
       <h2>1. 인원</h2>
       <table class="comp" id="comp"></table>
       <div class="total" id="total"></div>
       <p class="hint">계단에 서는 인원만 넣어 주세요. 지휘자와 피아노 반주자는 빼고 셉니다.</p>
     </section>
 
-    <section>
+    <section id="secForm">
       <h2>2. 배치</h2>
       <div class="grid" id="forms"></div>
       <div id="formNote"></div>
     </section>
 
-    <section>
+    <section id="secChoir">
       <h2>3. 합창 형태</h2>
       <div class="grid" id="choirs"></div>
       <div class="counts" id="partCounts"></div>
     </section>
 
-    <section>
+    <section id="secInst">
       <h2>4. 악기 (계단 앞 바닥)</h2>
       <table class="comp" id="instComp"></table>
       <div class="row"><button id="instRelayout">악기 다시 놓기</button></div>
       <p class="hint">피아노 외 악기는 계단 앞 피아노 쪽 바닥에 반원으로 놓여요. 연주자는 위 인원 수에 넣지 않아요. 끌어서 옮길 수 있어요.</p>
     </section>
 
-    <section>
+    <section id="secOrder">
       <h2>5. 줄 안에서 키 순서</h2>
       <div class="grid" id="centerMode">
         <button data-cm="small">가운데 작게</button>
@@ -162,7 +186,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
       </div>
     </section>
 
-    <section>
+    <section id="secView">
       <h2>보기</h2>
       <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석(가운데·왼쪽·오른쪽)에서 얼굴이 가려지는 사람 표시</label>
       <label class="toggle"><input type="checkbox" id="tNames" checked> 머리 위에 이름 표시</label>
@@ -192,6 +216,78 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
     <div class="overlay" id="legend"></div>
     <div id="tip"></div>
   </main>
+</div>
+
+<div id="help" class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h2 id="helpTitle">도움말</h2><button id="closeHelp" aria-label="닫기">닫기</button></div>
+    <div class="modal-body">
+      <h3>이건 무엇인가요?</h3>
+      <p>12/25 크리스마스 특별 음악회 무대(계단 7칸 × 6단)를 실제 치수로 만든 3D 미리보기예요. 우리 팀 인원과 배치를 넣으면 어떤 모습으로 서는지, 객석에서 모두의 얼굴이 보이는지 확인할 수 있어요.</p>
+
+      <h3>순서대로 해 보세요</h3>
+      <ol>
+        <li><b>인원</b>: 연령·성별마다 인원을 넣어요. − / + 를 누르거나 숫자를 바로 입력해요. 계단에 서는 사람만 세요 (지휘자·피아노 반주자·바닥 연주자는 빼요).</li>
+        <li><b>배치</b>: A~G 중에서 골라요. 점선 테두리가 인원에 맞는 배치예요. 21~30명은 C(넓게 두 줄)와 D(모아서 세 줄) 중 편한 쪽을 고르세요.</li>
+        <li><b>합창 형태</b>: 제창·중창, 2부, 3부, 4부. 파트마다 색이 달라요. 4부는 앞쪽 단에 소프라노(2칸 쪽)·알토(6칸 쪽), 뒤쪽 단에 테너(2칸 쪽)·베이스(6칸 쪽).</li>
+        <li><b>악기</b>: 피아노 외 악기 개수를 넣으면 계단 앞 바닥에 연주자가 놓여요.</li>
+        <li><b>키 순서</b>: 줄 안에서 가운데를 작게(기본) 또는 크게. '아이들 앞으로'를 켜면 아이들(유치부·초등)이 키와 상관없이 앞줄 가운데에 서요.</li>
+      </ol>
+
+      <h3>자동으로 세우는 방법</h3>
+      <ul>
+        <li>파트 위치, 아이들 앞, 키 순서 규칙대로 먼저 세워요.</li>
+        <li>객석 가운데·왼쪽·오른쪽 자리에서 얼굴이 가려지는 사람이 있으면, 같은 파트·같은 구분(아이/어른) 안에서 자리를 바꿔 가려지지 않게 해요.</li>
+        <li>악기 연주자도 아무도 가리지 않는 바닥에 놓아요 (피아노 쪽 먼저).</li>
+        <li>모두 보이게 하는 방법이 없으면 찾은 만큼만 반영하고 멈춰요. 다른 배치가 더 나으면 바꾸기 버튼이 나와요.</li>
+      </ul>
+
+      <h3>사람 고치기</h3>
+      <ul>
+        <li><b>선택</b>: 사람을 누르면 발밑에 노란 고리가 생겨요. Shift를 누른 채 누르거나 '여러 명 선택'을 켜면 여러 명을 골라요. '전체 선택'과 파트별 선택 버튼도 있어요.</li>
+        <li><b>옮기기</b>: 선택한 사람을 끌면 가장 가까운 자리(바둑판 점)에 놓여요. 다른 사람 자리에 놓으면 둘이 자리를 바꿔요. 끄는 동안 미리 보여 줘요.</li>
+        <li><b>키·성별·연령·파트</b>: 선택한 사람(여러 명도 한꺼번에)을 바꿀 수 있어요.</li>
+        <li><b>이름</b>: 한 명을 고르고 이름을 넣어요. Enter를 누르면 다음 사람으로 넘어가요. 이름을 넣지 않으면 '유치부 여 1'처럼 자동으로 붙어요.</li>
+        <li><b>고정하기</b>: 고정한 사람(파란 고리)은 자동으로 다시 세워도 그 자리에 있어요.</li>
+        <li><b>지휘자</b>: 끌어서 무대 아래 원하는 곳에 놓을 수 있어요. <b>악기 연주자</b>도 바닥에서 끌어 옮겨요.</li>
+      </ul>
+
+      <h3>화면 표시</h3>
+      <ul>
+        <li><span class="dot" style="background:#ff3b30"></span><b>빨간 점</b>: 객석 가운데 자리에서 얼굴이 가려져요.</li>
+        <li><span class="dot" style="background:#ffb020"></span><b>주황 점</b>: 얼굴이 일부 가려지거나, 객석 옆자리에서 가려져요.</li>
+        <li><b>바둑판 점</b>: 서는 자리예요. 한 칸 한 줄에 4자리, 줄마다 반 칸씩 엇갈려요. 빨간 점은 센터(★)예요.</li>
+        <li>노란 영역은 지금 배치가 쓰는 칸과 단이에요.</li>
+      </ul>
+
+      <h3>보는 방법</h3>
+      <ul>
+        <li>위쪽 버튼: 객석 정면 · 객석 뒤쪽 · 위에서 · 옆에서</li>
+        <li>마우스: 끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 끌어 옮기기 (휴대폰: 한 손가락 돌리기, 두 손가락 확대·옮기기)</li>
+        <li>키보드: W·A·S·D 앞뒤좌우 · Q·E 아래·위 · Shift 빠르게</li>
+      </ul>
+
+      <h3>자주 묻는 질문</h3>
+      <p><b>넣은 내용은 어디에 저장되나요?</b> 지금 쓰는 브라우저에만 저장돼요. 같은 컴퓨터·브라우저로 다시 열면 이어서 볼 수 있어요. 이름은 다른 곳으로 보내지 않아요.</p>
+      <p><b>실제와 똑같나요?</b> 계단은 실측 치수예요. 무대 바닥 깊이·무대 높이·피아노 위치 등 일부는 사진으로 추정한 값이라 조금 다를 수 있어요. 사람 키는 연령별 평균 범위로 정해지고 직접 고칠 수 있어요.</p>
+      <p><b>처음부터 다시 하고 싶어요.</b> 맨 아래 '처음 상태로'를 누르세요.</p>
+    </div>
+  </div>
+</div>
+
+<div id="tour" hidden>
+  <div id="tourSpot"></div>
+  <div id="tourCard" role="dialog" aria-live="polite">
+    <div class="tour-step" id="tourStep"></div>
+    <h3 id="tourTitle"></h3>
+    <p id="tourText"></p>
+    <div class="tour-btns">
+      <button id="tourSkip">건너뛰기</button>
+      <span class="sp"></span>
+      <button id="tourPrev">이전</button>
+      <button id="tourNext" class="primary">다음</button>
+    </div>
+  </div>
 </div>
 
 <script type="module">
@@ -1397,6 +1493,85 @@ const anyManual = state.people.some((p) => p.manual);
 if (anyManual) { updateArea(); state.people.forEach(placePerson); renderPanel(); scheduleVisibility(); }
 else doArrange();
 track('open', { mobile: matchMedia('(max-width: 760px)').matches });
+
+// ---------- 도움말·튜토리얼 ----------
+const TOUR_KEY = 'stage-sim-tour-v1';
+const TOUR = [
+  { sel: null, title: '무대 미리보기에 오신 걸 환영해요', text: '우리 팀이 12/25 무대 계단에 어떤 모습으로 서는지 3D로 미리 보는 곳이에요. 1분이면 둘러볼 수 있어요. 키보드 ←·→로도 넘길 수 있어요.' },
+  { sel: '#secPeople', title: '1. 인원 넣기', text: '연령·성별마다 인원을 넣어요. − / + 를 누르거나 숫자를 바로 입력하세요. 계단에 서는 사람만 세요. 지휘자·피아노 반주자는 빼요.' },
+  { sel: '#secForm', title: '2. 배치 고르기', text: 'A~G 중에서 골라요. 점선 테두리가 인원에 맞는 배치예요. 더 나은 배치가 있으면 여기에 알려 드려요.' },
+  { sel: '#secChoir', title: '3. 합창 형태', text: '제창·중창, 2부, 3부, 4부 중에서 골라요. 파트마다 색이 달라지고, 정해진 위치에 서요.' },
+  { sel: '#secInst', title: '4. 악기', text: '피아노 외 악기가 있으면 개수를 넣으세요. 연주자가 계단 앞 바닥에, 아무도 가리지 않는 곳에 놓여요.' },
+  { sel: '#secOrder', title: '5. 키 순서와 아이들', text: '키 작은 사람이 앞줄에 서요. 줄 안에서 가운데를 작게 또는 크게 고를 수 있어요. \'아이들 앞으로\'를 켜면 아이들이 앞줄 가운데에 서요. \'다시 세우기\'로 언제든 처음 규칙대로 다시 세워요.' },
+  { sel: '#view', title: '사람 고르고 옮기기', text: '사람을 누르면 노란 고리가 생겨요. 끌면 가장 가까운 자리에 놓이고, 다른 사람 자리에 놓으면 둘이 자리를 바꿔요. 지휘자와 악기 연주자도 끌어서 옮길 수 있어요.' },
+  { sel: '#selSec', title: '선택한 사람 고치기', text: '고른 사람의 키·성별·연령·파트를 바꾸고 이름을 넣어요 (Enter로 다음 사람). \'고정하기\'를 누르면 자동으로 다시 세워도 그 자리에 있어요.' },
+  { sel: '#status', title: '얼굴이 보이는지 확인', text: '객석에서 얼굴이 가려지는 사람은 머리 위에 빨간 점(가려짐)이나 주황 점(일부·옆자리)이 떠요. 자동 배치는 가려지는 사람이 없게 세워요.' },
+  { sel: '#views', title: '보는 방향', text: '객석 정면·뒤쪽·위·옆에서 볼 수 있어요. 마우스로 끌어서 돌리고 휠로 확대해요. 키보드 W·A·S·D로도 움직여요.' },
+  { sel: '#secView', title: '보기 설정', text: '이름·키 표시, 칸·단 번호, 서는 자리 점, 여러 명 선택 등을 켜고 끌 수 있어요.' },
+  { sel: '#helpBtns', title: '언제든 다시 볼 수 있어요', text: '\'도움말\'에 모든 기능과 자주 묻는 질문이 있어요. 이 안내는 \'튜토리얼 다시 보기\'로 다시 볼 수 있어요.' },
+];
+let tourAt = -1;
+function tourShow(i) {
+  tourAt = i;
+  const st = TOUR[i];
+  $('tour').hidden = false;
+  $('tourStep').textContent = `${i + 1} / ${TOUR.length}`;
+  $('tourTitle').textContent = st.title;
+  $('tourText').textContent = st.text;
+  $('tourPrev').disabled = i === 0;
+  $('tourNext').textContent = i === TOUR.length - 1 ? '시작하기' : '다음';
+  const mobile = matchMedia('(max-width: 760px)').matches;
+  if (mobile && st.sel && $('app').classList.contains('collapsed') && st.sel.startsWith('#sec')) $('panelToggle').click();
+  const el = st.sel ? document.querySelector(st.sel) : null;
+  if (el && $('panel').contains(el)) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+  requestAnimationFrame(() => placeTour(el, mobile));
+  setTimeout(() => { if (tourAt === i) placeTour(el, mobile); }, 400); // 내용이 늦게 채워지는 곳(상태 표시 등) 다시 맞춤
+  track('tour', { step: i });
+}
+function placeTour(el, mobile) {
+  const spot = $('tourSpot'), card = $('tourCard');
+  const cw = card.offsetWidth, ch = card.offsetHeight, W = innerWidth, H = innerHeight, m = 16;
+  if (!el) {
+    spot.className = 'none'; spot.style.left = W / 2 + 'px'; spot.style.top = H / 2 + 'px';
+    card.style.left = (W - cw) / 2 + 'px'; card.style.top = Math.max(m, (H - ch) / 2) + 'px';
+    return;
+  }
+  const r = el.getBoundingClientRect(), pad = 6;
+  const box = { l: Math.max(4, r.left - pad), t: Math.max(4, r.top - pad), w: Math.min(W - 8, r.width + pad * 2), h: Math.min(H - 8, r.height + pad * 2) };
+  spot.className = '';
+  Object.assign(spot.style, { left: box.l + 'px', top: box.t + 'px', width: box.w + 'px', height: box.h + 'px' });
+  let left, top;
+  if (mobile) { left = (W - cw) / 2; top = box.t > H / 2 ? m : Math.min(H - ch - m, box.t + box.h + 10); }
+  else if (box.l + box.w + 12 + cw < W - m) { left = box.l + box.w + 12; top = Math.min(Math.max(m, box.t), H - ch - m); }
+  else { left = Math.max(m, Math.min(W - cw - m, box.l + box.w / 2 - cw / 2)); top = box.t + box.h + 12 + ch < H ? box.t + box.h + 12 : Math.max(m, box.t - ch - 12); }
+  card.style.left = left + 'px'; card.style.top = top + 'px';
+}
+function tourEnd(done) {
+  $('tour').hidden = true; tourAt = -1;
+  try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) {}
+  track('tourEnd', { done });
+}
+$('tourNext').addEventListener('click', () => (tourAt < TOUR.length - 1 ? tourShow(tourAt + 1) : tourEnd(true)));
+$('tourPrev').addEventListener('click', () => tourAt > 0 && tourShow(tourAt - 1));
+$('tourSkip').addEventListener('click', () => tourEnd(false));
+$('openTour').addEventListener('click', () => tourShow(0));
+window.addEventListener('resize', () => { if (tourAt >= 0) tourShow(tourAt); });
+window.addEventListener('keydown', (e) => {
+  if (tourAt >= 0) {
+    if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); $('tourNext').click(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); $('tourPrev').click(); }
+    else if (e.key === 'Escape') tourEnd(false);
+    e.stopImmediatePropagation();
+  } else if (!$('help').hidden && e.key === 'Escape') { $('help').hidden = true; }
+}, true);
+$('openHelp').addEventListener('click', () => { $('help').hidden = false; $('closeHelp').focus(); track('help'); });
+$('closeHelp').addEventListener('click', () => { $('help').hidden = true; });
+$('help').addEventListener('click', (e) => { if (e.target === $('help')) $('help').hidden = true; });
+// 처음 온 사람에게는 자동으로 (주소에 tour=0이면 안 함)
+let tourSeen = false;
+try { tourSeen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
+if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
+if (query.get('tour') === '1') setTimeout(() => tourShow(+(query.get('step') || 0)), 700);
 if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
 requestAnimationFrame(loop);
 </script>
