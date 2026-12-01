@@ -397,7 +397,7 @@ function load() {
 
 // ---------- 팀·사용 기록 ----------
 // APP_URL: Apps Script 웹앱 주소(…/exec). 비어 있으면 팀 목록 없이 직접 입력, 기록은 보내지 않음.
-const APP_URL_PROD = ''; // ← Apps Script 웹앱 주소 (…/exec)
+const APP_URL_PROD = 'https://script.google.com/macros/s/AKfycbwQ97PlKKF-KdwAjTVIN_1z-DmuyW7c3DsmbYuHXPSk2PshI6-GgXaQC9TjBvzB_5E/exec'; // Apps Script 웹앱
 const APP_URL = (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).get('app')) || APP_URL_PROD;
 const TEAM_KEY = 'stage-sim-team-v1';
 let team = null; // { name, part, mode: 'edit' | 'view' | 'local' }
