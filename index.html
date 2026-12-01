@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>무대 미리보기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f4f1ec; --panel:#ffffff; --ink:#1f1d1a; --muted:#6b665e; --line:#e3ded5;
+  --accent:#b23a3a; --accent-ink:#fff; --chip:#f1ede6; --warn-bg:#fff4dc; --warn-ink:#7a5200;
+  --view:#2a2724;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#181715; --panel:#22201d; --ink:#f1ede6; --muted:#a8a197; --line:#37332e;
+    --accent:#e0605a; --accent-ink:#1a0d0c; --chip:#2e2b27; --warn-bg:#3a2f17; --warn-ink:#f3cf86;
+    --view:#121110;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#181715; --panel:#22201d; --ink:#f1ede6; --muted:#a8a197; --line:#37332e;
+  --accent:#e0605a; --accent-ink:#1a0d0c; --chip:#2e2b27; --warn-bg:#3a2f17; --warn-ink:#f3cf86;
+  --view:#121110;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:'Noto Sans KR',system-ui,sans-serif;font-size:15px}
+#app{display:grid;grid-template-columns:360px 1fr;height:100dvh}
+#panel{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:18px 18px 40px}
+#panel h1{font-size:22px;margin:0 0 2px;font-weight:800}
+#panel .sub{margin:0 0 14px;color:var(--muted);font-size:13px}
+section{border-top:1px solid var(--line);padding:14px 0}
+section h2{font-size:15px;margin:0 0 10px;font-weight:800}
+.hint{color:var(--muted);font-size:12.5px;margin:6px 0 0;line-height:1.5}
+table.comp{width:100%;border-collapse:collapse}
+table.comp td{padding:4px 0}
+table.comp td.name{font-weight:600}
+.stepper{display:inline-flex;align-items:center;gap:4px}
+.stepper span.g{color:var(--muted);font-size:12px;width:16px;text-align:right}
+.stepper b{min-width:24px;text-align:center;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:var(--chip);border-radius:8px;padding:6px 10px}
+button:hover{border-color:var(--muted)}
+button.sm{padding:2px 8px;min-width:28px}
+button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.primary{background:var(--ink);color:var(--panel);border-color:var(--ink);font-weight:600}
+.total{margin-top:8px;font-weight:800;font-size:17px}
+.grid{display:flex;flex-wrap:wrap;gap:6px}
+.form-btn{display:flex;flex-direction:column;align-items:center;min-width:62px;padding:6px 6px}
+.form-btn b{font-size:18px}
+.form-btn small{font-size:11px;opacity:.8}
+.form-btn.rec{outline:2px dashed var(--accent);outline-offset:1px}
+.warn{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px;line-height:1.5}
+.warn button{margin-top:6px}
+.counts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:13px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.pill{background:var(--chip);border-radius:999px;padding:3px 9px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.row label{font-size:13px;color:var(--muted);min-width:44px}
+input[type=number]{font:inherit;width:70px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.toggle{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:14px}
+#selSec.empty .body{display:none}
+#selSec .none{color:var(--muted);font-size:13px}
+#selSec:not(.empty) .none{display:none}
+#view{position:relative;background:var(--view);overflow:hidden;touch-action:none}
+#view canvas{display:block}
+.overlay{position:absolute;display:flex;gap:6px;flex-wrap:wrap}
+#views{top:12px;left:12px;right:12px}
+#views button{background:rgba(255,255,255,.92);color:#1f1d1a;border-color:transparent;font-weight:600}
+#views button.on{background:var(--accent);color:#fff}
+#status{left:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;border-radius:10px;padding:8px 12px;font-size:14px;max-width:calc(100% - 24px)}
+#legend{right:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;border-radius:10px;padding:8px 12px;font-size:13px}
+#tip{position:absolute;pointer-events:none;background:rgba(0,0,0,.8);color:#fff;font-size:13px;padding:5px 9px;border-radius:6px;display:none;white-space:nowrap;z-index:3}
+#panelToggle{display:none}
+@media (max-width: 760px){
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  #view,#panel{min-width:0}
+  #panel{order:2;max-height:46dvh;border-right:0;border-top:1px solid var(--line);padding:12px 16px 30px}
+  #app.collapsed #panel{max-height:0;padding:0;overflow:hidden}
+  #panelToggle{display:block;position:absolute;right:12px;top:58px;z-index:4;background:rgba(255,255,255,.92);color:#1f1d1a;font-weight:600}
+  #legend{display:none}
+  table.comp td.name{font-size:13px;white-space:nowrap}
+  .stepper{gap:2px}
+  .stepper span.g{width:14px}
+  .stepper b{min-width:20px}
+  button.sm{min-width:26px;padding:2px 4px}
+}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1>무대 미리보기</h1>
+    <p class="sub">12/25 크리스마스 특별 음악회 · 우리 팀이 서는 모습</p>
+
+    <section>
+      <h2>1. 인원</h2>
+      <table class="comp" id="comp"></table>
+      <div class="total" id="total"></div>
+      <p class="hint">계단에 서는 인원만 넣어 주세요. 지휘자와 피아노 반주자는 빼고 셉니다.</p>
+    </section>
+
+    <section>
+      <h2>2. 배치</h2>
+      <div class="grid" id="forms"></div>
+      <div id="formNote"></div>
+    </section>
+
+    <section>
+      <h2>3. 합창 형태</h2>
+      <div class="grid" id="choirs"></div>
+      <div class="counts" id="partCounts"></div>
+    </section>
+
+    <section>
+      <h2>4. 줄 안에서 키 순서</h2>
+      <div class="grid" id="centerMode">
+        <button data-cm="small">가운데 작게</button>
+        <button data-cm="tall">가운데 크게</button>
+      </div>
+      <div class="row"><button class="primary" id="rearrange">다시 세우기</button></div>
+      <p class="hint">키 작은 사람이 앞줄에 섭니다. 직접 옮긴 위치는 다시 세우면 처음으로 돌아가요.</p>
+    </section>
+
+    <section id="selSec" class="empty">
+      <h2>선택한 사람 <span id="selCount"></span></h2>
+      <p class="none">무대 위 사람을 누르면 선택돼요. Shift를 누른 채 누르거나 '여러 명 선택'을 켜면 여러 명을 고를 수 있어요. 선택한 사람은 끌어서 옮길 수 있어요.</p>
+      <div class="row" id="quickSel"></div>
+      <div class="body">
+        <div class="row"><label>키</label>
+          <button class="sm" data-dh="-5">-5</button><button class="sm" data-dh="-1">-1</button>
+          <input type="number" id="hInput" min="80" max="210"> cm
+          <button class="sm" data-dh="1">+1</button><button class="sm" data-dh="5">+5</button>
+        </div>
+        <div class="row"><label>성별</label>
+          <button data-g="F">여</button><button data-g="M">남</button>
+        </div>
+        <div class="row"><label>연령</label><select id="presetSel"></select></div>
+        <div class="row" id="partBtns"><label>파트</label></div>
+        <div class="row"><button id="selRemove">선택한 사람 빼기</button><button id="selClear">선택 해제</button></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>보기</h2>
+      <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석에서 얼굴이 가려지는 사람 표시</label>
+      <label class="toggle"><input type="checkbox" id="tHeight"> 머리 위에 키 표시</label>
+      <label class="toggle"><input type="checkbox" id="tLabels" checked> 칸·단 번호 표시</label>
+      <label class="toggle"><input type="checkbox" id="tConductor" checked> 지휘자 표시</label>
+      <label class="toggle"><input type="checkbox" id="tMulti"> 여러 명 선택</label>
+    </section>
+
+    <section>
+      <button id="reset">처음 상태로</button>
+      <p class="hint">치수는 실측 계단 기준이며, 무대 바닥·피아노 크기 등 일부는 임시값입니다. 사람 키는 연령별 평균 범위에서 정해지고 직접 고칠 수 있어요.</p>
+    </section>
+  </aside>
+
+  <main id="view">
+    <div class="overlay" id="views">
+      <button data-view="front">객석 정면</button>
+      <button data-view="back">객석 뒤쪽</button>
+      <button data-view="top">위에서</button>
+      <button data-view="side">옆에서</button>
+    </div>
+    <button id="panelToggle">설정 접기</button>
+    <div class="overlay" id="status"></div>
+    <div class="overlay" id="legend"></div>
+    <div id="tip"></div>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {
+  CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
+  presetByKey, presetHeight, assignParts, arrange, recommendFormation,
+} from './core.js';
+
+// ---------- 상태 ----------
+const STORE_KEY = 'stage-sim-v1';
+const DEFAULT = () => ({
+  formation: 'B', choir: 'unison', centerMode: 'small', nextId: 1, people: [],
+  conductor: { x: 0, z: CFG.FLOOR_D - 1.2 },
+});
+let state = DEFAULT();
+const ui = { hidden: true, heights: false, labels: true, conductor: true, multi: false };
+const selected = new Set();
+let lastWarnings = [];
+
+function addPerson(preset, gender) {
+  const id = state.nextId++;
+  state.people.push({ id, preset, gender, height: presetHeight(preset, gender, id), part: null, partManual: false, x: 0, z: 0, tier: 1, manual: false });
+}
+function seedDefault() {
+  state = DEFAULT();
+  [['k1', 'F', 4], ['k1', 'M', 3], ['k2', 'F', 5], ['k2', 'M', 3]].forEach(([k, g, n]) => { for (let i = 0; i < n; i++) addPerson(k, g); });
+  assignParts(state.people, state.choir, true);
+}
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (s && Array.isArray(s.people) && FORMATIONS[s.formation] && CHOIRS[s.choir]) { state = { ...DEFAULT(), ...s }; return true; }
+  } catch (e) {}
+  return false;
+}
+
+// 사용 기록 (2단계에서 Apps Script 주소 연결)
+const LOG_URL = '';
+function track(type, data = {}) {
+  if (!LOG_URL) return;
+  try { navigator.sendBeacon(LOG_URL, JSON.stringify({ type, data, t: Date.now() })); } catch (e) {}
+}
+
+// ---------- 3D 기본 ----------
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1d1b19);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 2; controls.maxDistance = 60;
+
+scene.add(new THREE.HemisphereLight(0xfff6ea, 0x3a3229, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-4, 14, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -6, near: 1, far: 40 });
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffe2c4, 0.5); fill.position.set(8, 6, 10); scene.add(fill);
+
+function textTexture(text, { color = '#3a332b', font = 'bold 84px "Noto Sans KR", sans-serif', w = 256, h = 128 } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.font = font; g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 4);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+function flatLabel(text, w, h, opts) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: textTexture(text, opts), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+// ---------- 무대 ----------
+const walkable = [];
+const labels = new THREE.Group(); scene.add(labels);
+const areaGroup = new THREE.Group(); scene.add(areaGroup);
+(function buildStage() {
+  const wood = new THREE.MeshStandardMaterial({ color: 0xc89d6c, roughness: 0.75 });
+  const riser = new THREE.MeshStandardMaterial({ color: 0x8c6a46, roughness: 0.8 });
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x5a4330 });
+  for (let t = 1; t <= CFG.NTIER; t++) {
+    const h = tierTop(t);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(STAIR_W, h, CFG.TIER_D), [riser, riser, wood, wood, riser, riser]);
+    box.position.set(0, h / 2, tierZ(t));
+    box.receiveShadow = true; box.castShadow = true;
+    box.userData.surface = true;
+    scene.add(box); walkable.push(box);
+    for (let c = 1; c < CFG.NCOL; c++) {
+      const ln = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.004, CFG.TIER_D), lineMat);
+      ln.position.set(colX(c) + CFG.COL_W / 2, h + 0.002, tierZ(t));
+      scene.add(ln);
+    }
+  }
+  // 무대 바닥
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x6e5038, roughness: 0.6 });
+  const fw = STAIR_W + 4;
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(fw, CFG.STAGE_H, CFG.FLOOR_D + CFG.TIER_D * CFG.NTIER), floorMat);
+  floor.position.set(0, -CFG.STAGE_H / 2, (CFG.FLOOR_D - CFG.TIER_D * CFG.NTIER) / 2);
+  floor.receiveShadow = true;
+  scene.add(floor); walkable.push(floor);
+  // 객석 바닥
+  const hall = new THREE.Mesh(new THREE.PlaneGeometry(50, 40), new THREE.MeshStandardMaterial({ color: 0x3b2f2a, roughness: 0.95 }));
+  hall.rotation.x = -Math.PI / 2; hall.position.set(0, -CFG.STAGE_H, CFG.FLOOR_D + 20);
+  hall.receiveShadow = true; scene.add(hall);
+  // 객석 의자 줄 (분위기용)
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x5b2b2b, roughness: 0.9 });
+  for (let r = 0; r < 10; r++) {
+    for (const side of [-1, 1]) {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(8, 0.8, 0.5), seatMat);
+      s.position.set(side * 5.2, -CFG.STAGE_H + 0.4, CFG.FLOOR_D + 5 + r * 1.1);
+      scene.add(s);
+    }
+  }
+  // 뒷벽
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(fw + 6, CFG.WALL_H), new THREE.MeshStandardMaterial({ color: 0xd8cfc2, roughness: 0.95 }));
+  wall.position.set(0, CFG.WALL_H / 2 - 0.01, -CFG.TIER_D * CFG.NTIER - 0.01);
+  wall.receiveShadow = true; scene.add(wall);
+  // 센터 ★
+  const star = flatLabel('★', 0.45, 0.45, { color: '#d23b3b', font: 'bold 120px sans-serif', w: 128, h: 128 });
+  star.position.set(0, tierTop(1) + 0.004, -0.14); scene.add(star);
+  // 칸·단 번호
+  for (let c = 1; c <= CFG.NCOL; c++) {
+    const l = flatLabel(`${c}칸`, 0.9, 0.45, { color: '#f1e6d4' });
+    l.position.set(colX(c), 0.005, 0.45); labels.add(l);
+  }
+  for (let t = 1; t <= CFG.NTIER; t++) {
+    const l = flatLabel(`${t}단`, 0.8, 0.4);
+    l.position.set(colX(1), tierTop(t) + 0.004, tierZ(t)); labels.add(l);
+  }
+  buildPiano();
+})();
+
+function buildPiano() {
+  const { x0, z, w, l } = CFG.PIANO;
+  const g = new THREE.Group();
+  const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.25, metalness: 0.2 });
+  const sh = new THREE.Shape();
+  sh.moveTo(0, -w / 2); sh.lineTo(l * 0.3, -w / 2);
+  sh.bezierCurveTo(l * 0.52, -w / 2, l * 0.57, -0.07 * w, l * 0.8, 0);
+  sh.bezierCurveTo(l, 0.07 * w, l * 1.03, w / 2, l * 0.8, w / 2);
+  sh.lineTo(0, w / 2); sh.closePath();
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.28, bevelEnabled: false }), black);
+  body.rotation.x = -Math.PI / 2; body.position.y = 0.72; body.castShadow = true;
+  g.add(body);
+  const lidPivot = new THREE.Group(); lidPivot.position.set(0, 1.0, -w / 2);
+  const lid = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: false }), black);
+  lid.rotation.x = -Math.PI / 2; lid.position.z = w / 2; lid.castShadow = true;
+  lidPivot.add(lid); lidPivot.rotation.x = -0.55; g.add(lidPivot);
+  const keys = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, w * 0.9), new THREE.MeshStandardMaterial({ color: 0xf5f2ea }));
+  keys.position.set(-0.08, 0.76, 0); g.add(keys);
+  const legMat = black;
+  [[0.15, -w * 0.4], [0.15, w * 0.4], [l * 0.75, w * 0.3]].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.72, 10), legMat);
+    leg.position.set(lx, 0.36, lz); leg.castShadow = true; g.add(leg);
+  });
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.8), black);
+  bench.position.set(-0.55, 0.25, 0); bench.castShadow = true; g.add(bench);
+  g.position.set(x0, 0, z);
+  scene.add(g);
+  const lbl = flatLabel('피아노', 1.2, 0.5, { color: '#f1e6d4' });
+  lbl.position.set(x0 + 0.9, 0.006, z + w / 2 + 0.45); labels.add(lbl);
+}
+
+function updateArea() {
+  areaGroup.clear();
+  const f = FORMATIONS[state.formation];
+  const w = (f.cols[1] - f.cols[0] + 1) * CFG.COL_W;
+  const cx = (colX(f.cols[0]) + colX(f.cols[1])) / 2;
+  const mat = new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: 0.22, depthWrite: false });
+  for (let t = 1; t <= f.tiers; t++) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.04, CFG.TIER_D - 0.04), mat);
+    p.rotation.x = -Math.PI / 2; p.position.set(cx, tierTop(t) + 0.003, tierZ(t));
+    areaGroup.add(p);
+  }
+}
+
+// ---------- 사람 ----------
+const PART_COLORS = { U: 0x4fa3a0, P1: 0xd85c5c, P2: 0xe0a33a, P3: 0x4a86d0, S: 0xd85c5c, A: 0x9a7be0, T: 0x47a865, B: 0x4a86d0 };
+const SKIN = new THREE.MeshStandardMaterial({ color: 0xf0c8a4, roughness: 0.7 });
+const HAIR = new THREE.MeshStandardMaterial({ color: 0x2e221c, roughness: 0.8 });
+const EYE = new THREE.MeshBasicMaterial({ color: 0x1a1410 });
+const RING = new THREE.MeshBasicMaterial({ color: 0xffd23f });
+const MARK_RED = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+const MARK_AMB = new THREE.MeshBasicMaterial({ color: 0xffb020 });
+const peopleGroup = new THREE.Group(); scene.add(peopleGroup);
+const objs = new Map(); // id -> {group, meshes, marker, ring, tag, r, neck}
+
+function figure(height, gender, color, pid) {
+  const H = height / 100;
+  const child = H < 1.45;
+  const r = H * (child ? 0.083 : 0.066);
+  const neck = H - 2 * r;
+  const g = new THREE.Group();
+  const meshes = [];
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2d2a33, roughness: 0.8 });
+  const hip = H * 0.47;
+  const sw = H * (child ? 0.105 : 0.115);      // 어깨 반폭
+  // 다리
+  for (const sx of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(H * 0.032, hip - H * 0.06, 4, 10), legMat);
+    leg.position.set(sx * sw * 0.42, hip / 2, 0); meshes.push(leg);
+  }
+  // 몸통
+  const torsoH = neck - hip - 0.02;
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(sw * 0.82, Math.max(0.02, torsoH - sw * 1.2), 6, 16), bodyMat);
+  torso.position.y = hip + torsoH / 2; torso.scale.z = 0.6; meshes.push(torso);
+  if (gender === 'F') {
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(sw * 0.8, sw * 1.15, H * 0.2, 20), bodyMat);
+    skirt.position.y = hip - H * 0.06; skirt.scale.z = 0.7; meshes.push(skirt);
+  }
+  // 팔
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(H * 0.026, torsoH * 0.95, 4, 10), bodyMat);
+    arm.position.set(sx * sw * 1.02, hip + torsoH * 0.42, 0); arm.rotation.z = sx * 0.06; meshes.push(arm);
+  }
+  const head = new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16), SKIN);
+  head.position.y = neck + r;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(r * 1.07, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), HAIR);
+  hair.position.set(0, neck + r + r * 0.06, -r * 0.18);
+  meshes.push(head, hair);
+  if (gender === 'F') {
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.95, r * 0.8, r * 1.7, 16), HAIR);
+    back.position.set(0, neck + r * 0.35, -r * 0.42); back.scale.z = 0.6;
+    meshes.push(back);
+  }
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(r * 0.09, 8, 6), EYE);
+    e.position.set(sx * r * 0.35, neck + r * 1.1, r * 0.93); g.add(e);
+  }
+  meshes.forEach((m) => { m.castShadow = true; m.userData.pid = pid; g.add(m); });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.27, 32), RING);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.visible = false; g.add(ring);
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), MARK_RED);
+  marker.position.y = H + 0.14; marker.visible = false; g.add(marker);
+  return { group: g, meshes, ring, marker, r, neck, H };
+}
+
+function personY(p) { return p.z < 0 ? tierTop(Math.min(CFG.NTIER, Math.max(1, Math.ceil(-p.z / CFG.TIER_D - 1e-6)))) : 0; }
+
+function rebuildPerson(p) {
+  const old = objs.get(p.id);
+  if (old) { peopleGroup.remove(old.group); disposeGroup(old.group); }
+  const f = figure(p.height, p.gender, PART_COLORS[p.part] ?? 0x888888, p.id);
+  f.tag = makeTag(`${p.height}`); f.tag.position.y = f.H + 0.32; f.group.add(f.tag);
+  objs.set(p.id, f);
+  peopleGroup.add(f.group);
+  placePerson(p);
+}
+function placePerson(p) {
+  const o = objs.get(p.id); if (!o) return;
+  o.group.position.set(p.x, personY(p), p.z);
+  o.ring.visible = selected.has(p.id);
+  o.tag.visible = ui.heights;
+}
+function disposeGroup(g) {
+  g.traverse((m) => {
+    if (m.geometry) m.geometry.dispose();
+    if (m.material && m.material !== SKIN && m.material !== HAIR && m.material !== EYE && m.material !== RING && m.material !== MARK_RED && m.material !== MARK_AMB) {
+      if (m.material.map) m.material.map.dispose();
+      m.material.dispose();
+    }
+  });
+}
+function makeTag(text) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture(text, { color: '#ffffff', font: 'bold 72px "Noto Sans KR", sans-serif', w: 192, h: 96 }), depthTest: false }));
+  s.scale.set(0.36, 0.18, 1); s.renderOrder = 5;
+  return s;
+}
+function syncAll() {
+  const ids = new Set(state.people.map((p) => p.id));
+  for (const [id, o] of objs) if (!ids.has(id) && id !== 'cond') { peopleGroup.remove(o.group); disposeGroup(o.group); objs.delete(id); }
+  state.people.forEach(rebuildPerson);
+  buildConductor();
+}
+
+// 지휘자
+function buildConductor() {
+  const old = objs.get('cond');
+  if (old) { peopleGroup.remove(old.group); disposeGroup(old.group); }
+  const f = figure(172, 'M', 0x2b2b2b, 'cond');
+  f.group.rotation.y = Math.PI;
+  f.tag = makeTag('지휘자'); f.tag.scale.set(0.6, 0.3, 1); f.tag.position.y = f.H + 0.35; f.group.add(f.tag);
+  objs.set('cond', f);
+  peopleGroup.add(f.group);
+  placeConductor();
+}
+function placeConductor() {
+  const o = objs.get('cond'); if (!o) return;
+  const c = state.conductor;
+  o.group.position.set(c.x, personY(c), c.z);
+  o.group.visible = ui.conductor;
+}
+
+// ---------- 얼굴 가려짐 ----------
+const ray = new THREE.Raycaster();
+let hiddenCount = { full: 0, part: 0 };
+function checkVisibility() {
+  hiddenCount = { full: 0, part: 0 };
+  scene.updateMatrixWorld(true);
+  const eye = new THREE.Vector3(CFG.EYE.x, -CFG.STAGE_H + CFG.EYE.y, CFG.EYE.z);
+  const blockers = [];
+  // 지휘자는 객석 자리에 따라 가리는 사람이 달라 계산에서 뺌
+  for (const [id, o] of objs) if (id !== 'cond') blockers.push(...o.meshes);
+  const target = new THREE.Vector3(), dir = new THREE.Vector3();
+  for (const p of state.people) {
+    const o = objs.get(p.id);
+    const r = o.r;
+    const c = new THREE.Vector3(p.x, personY(p) + o.neck + r, p.z);
+    const pts = [[0, 0.2], [-0.45, 0.2], [0.45, 0.2], [0, 0.6], [0, -0.35]];
+    let blocked = 0;
+    for (const [dx, dy] of pts) {
+      target.set(c.x + dx * r, c.y + dy * r, c.z + r * 0.85);
+      dir.subVectors(target, eye);
+      const dist = dir.length();
+      ray.set(eye, dir.normalize()); ray.far = dist - 0.02;
+      const hits = ray.intersectObjects(blockers, false);
+      if (hits.some((h) => h.object.userData.pid !== p.id)) blocked++;
+    }
+    const lvl = blocked >= 3 ? 2 : blocked >= 1 ? 1 : 0;
+    p._hidden = lvl;
+    if (lvl === 2) hiddenCount.full++; else if (lvl === 1) hiddenCount.part++;
+    o.marker.visible = ui.hidden && lvl > 0;
+    o.marker.material = lvl === 2 ? MARK_RED : MARK_AMB;
+  }
+  renderStatus();
+}
+let visTimer = 0;
+function scheduleVisibility() { clearTimeout(visTimer); visTimer = setTimeout(checkVisibility, 60); }
+
+// ---------- 화면 갱신 ----------
+function doArrange() {
+  const r = arrange(state.people, state.formation, state.choir, state.centerMode);
+  lastWarnings = r.warnings;
+  state.people.forEach(placePerson);
+  updateArea();
+  scheduleVisibility();
+  renderPanel();
+  save();
+}
+
+const $ = (id) => document.getElementById(id);
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+
+function renderPanel() {
+  const cnt = (k, g) => state.people.filter((p) => p.preset === k && p.gender === g).length;
+  $('comp').innerHTML = PRESETS.map((pr) => `<tr><td class="name">${pr.name}</td>
+    ${['F', 'M'].map((g) => `<td><span class="stepper"><span class="g">${g === 'F' ? '여' : '남'}</span>
+      <button class="sm" data-add="${pr.key}:${g}:-1">−</button><b>${cnt(pr.key, g)}</b><button class="sm" data-add="${pr.key}:${g}:1">+</button></span></td>`).join('')}</tr>`).join('');
+  const n = state.people.length;
+  $('total').textContent = `총 ${n}명`;
+
+  const rec = recommendFormation(n);
+  $('forms').innerHTML = Object.entries(FORMATIONS).map(([k, f]) => `<button class="form-btn ${k === state.formation ? 'on' : ''} ${k === rec ? 'rec' : ''}" data-form="${k}">
+    <b>${k}</b><small>${f.range[0] === 1 ? '10명 이하' : `${f.range[0]}~${f.range[1]}명`}</small><small>${f.desc}</small></button>`).join('');
+  const warns = lastWarnings.map((w) => {
+    const btn = w.includes('4부는') ? `<br><button data-form="B">B 배치(두 줄)로 바꾸기</button>`
+      : w.includes('배치가 맞아요') ? `<br><button data-form="${rec}">${rec} 배치로 바꾸기</button>` : '';
+    return `<div class="warn">${esc(w)}${btn}</div>`;
+  }).join('');
+  $('formNote').innerHTML = warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
+
+  $('choirs').innerHTML = Object.entries(CHOIRS).map(([k, c]) => `<button class="${k === state.choir ? 'on' : ''}" data-choir="${k}">${c.name}</button>`).join('');
+  const parts = CHOIRS[state.choir].parts;
+  $('partCounts').innerHTML = parts.length > 1 ? parts.map((pt) => `<span class="pill"><span class="dot" style="background:${hex(PART_COLORS[pt])}"></span>${PART_NAMES[pt]} ${state.people.filter((p) => p.part === pt).length}</span>`).join('')
+    + `<p class="hint" style="width:100%">파트는 성별로 먼저 나눠요. 사람을 선택해서 파트를 바꿀 수 있어요.</p>` : '';
+
+  document.querySelectorAll('#centerMode button').forEach((b) => b.classList.toggle('on', b.dataset.cm === state.centerMode));
+  renderSelection();
+  renderLegend();
+}
+
+function renderSelection() {
+  const sec = $('selSec');
+  const sel = state.people.filter((p) => selected.has(p.id));
+  sec.classList.toggle('empty', sel.length === 0);
+  $('selCount').textContent = sel.length ? `(${sel.length}명)` : '';
+  const parts = CHOIRS[state.choir].parts;
+  $('quickSel').innerHTML = `<button data-qs="all">전체 선택</button>` + (parts.length > 1 ? parts.map((pt) => `<button data-qs="${pt}">${PART_NAMES[pt]}</button>`).join('') : '');
+  if (!sel.length) return;
+  const avg = Math.round(sel.reduce((a, p) => a + p.height, 0) / sel.length);
+  const hIn = $('hInput');
+  if (document.activeElement !== hIn) hIn.value = avg;
+  hIn.title = sel.length > 1 ? `평균 ${avg}cm. 값을 넣으면 모두 같은 키가 돼요.` : '';
+  document.querySelectorAll('#selSec [data-g]').forEach((b) => b.classList.toggle('on', sel.every((p) => p.gender === b.dataset.g)));
+  const ps = $('presetSel');
+  const same = sel.every((p) => p.preset === sel[0].preset);
+  ps.innerHTML = (same ? '' : '<option value="">(여러 연령)</option>') + PRESETS.map((pr) => `<option value="${pr.key}" ${same && pr.key === sel[0].preset ? 'selected' : ''}>${pr.name}</option>`).join('');
+  $('partBtns').innerHTML = `<label>파트</label>` + (parts.length > 1
+    ? parts.map((pt) => `<button data-part="${pt}" class="${sel.every((p) => p.part === pt) ? 'on' : ''}">${PART_NAMES[pt]}</button>`).join('')
+    : `<span class="hint">제창·중창은 파트 없음</span>`);
+}
+
+function renderLegend() {
+  const parts = CHOIRS[state.choir].parts;
+  $('legend').innerHTML = parts.map((pt) => `<span style="margin-right:10px"><span class="dot" style="background:${hex(PART_COLORS[pt])}"></span>${PART_NAMES[pt]}</span>`).join('');
+}
+
+function renderStatus() {
+  const n = state.people.length;
+  let s = `${state.formation} 배치 · ${n}명 · ${CHOIRS[state.choir].name}`;
+  if (ui.hidden) {
+    s += hiddenCount.full || hiddenCount.part
+      ? ` · <span style="color:#ff6b61">●</span> 얼굴 가려짐 ${hiddenCount.full}명 · <span style="color:#ffb020">●</span> 일부 가려짐 ${hiddenCount.part}명`
+      : ' · 객석에서 모두 얼굴이 보여요';
+  }
+  $('status').innerHTML = s;
+}
+
+// ---------- 패널 이벤트 ----------
+$('panel').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.add) {
+    const [k, g, delta] = d.add.split(':');
+    if (+delta > 0) { if (state.people.length >= 120) return; addPerson(k, g); }
+    else {
+      const cand = state.people.filter((p) => p.preset === k && p.gender === g);
+      if (!cand.length) return;
+      const victim = cand.reduce((a, p) => (p.id > a.id ? p : a));
+      state.people = state.people.filter((p) => p !== victim); selected.delete(victim.id);
+    }
+    assignParts(state.people, state.choir);
+    syncAll(); doArrange();
+    track('people', { n: state.people.length });
+  } else if (d.form) {
+    state.formation = d.form; doArrange(); track('formation', { f: d.form });
+  } else if (d.choir) {
+    state.choir = d.choir; assignParts(state.people, state.choir, true);
+    state.people.forEach(rebuildPerson); doArrange(); track('choir', { c: d.choir });
+  } else if (d.cm) {
+    state.centerMode = d.cm; doArrange(); track('centerMode', { m: d.cm });
+  } else if (d.qs) {
+    selected.clear();
+    state.people.forEach((p) => { if (d.qs === 'all' || p.part === d.qs) selected.add(p.id); });
+    state.people.forEach(placePerson); renderSelection();
+  } else if (d.dh) {
+    editSelected((p) => { p.height = Math.max(80, Math.min(210, p.height + +d.dh)); });
+  } else if (d.g) {
+    editSelected((p) => { p.gender = d.g; });
+  } else if (d.part) {
+    editSelected((p) => { p.part = d.part; p.partManual = true; });
+  } else if (b.id === 'selClear') {
+    selected.clear(); state.people.forEach(placePerson); renderSelection();
+  } else if (b.id === 'selRemove') {
+    state.people = state.people.filter((p) => !selected.has(p.id)); selected.clear();
+    syncAll(); doArrange();
+  } else if (b.id === 'rearrange') {
+    doArrange(); track('rearrange');
+  } else if (b.id === 'reset') {
+    if (!confirm('처음 상태로 돌릴까요? 지금 넣은 인원과 키가 모두 사라져요.')) return;
+    selected.clear(); seedDefault(); syncAll(); doArrange();
+  }
+});
+$('hInput').addEventListener('change', (e) => {
+  const v = Math.round(+e.target.value);
+  if (v >= 80 && v <= 210) editSelected((p) => { p.height = v; });
+});
+$('presetSel').addEventListener('change', (e) => {
+  const k = e.target.value; if (!k) return;
+  editSelected((p) => { p.preset = k; p.height = presetHeight(k, p.gender, p.id); });
+});
+function editSelected(fn) {
+  state.people.filter((p) => selected.has(p.id)).forEach((p) => { fn(p); rebuildPerson(p); });
+  scheduleVisibility(); renderPanel(); save();
+  track('edit', { n: selected.size });
+}
+const toggles = { tHidden: 'hidden', tHeight: 'heights', tLabels: 'labels', tConductor: 'conductor', tMulti: 'multi' };
+for (const [id, key] of Object.entries(toggles)) {
+  $(id).addEventListener('change', (e) => {
+    ui[key] = e.target.checked;
+    labels.visible = ui.labels;
+    state.people.forEach(placePerson); placeConductor();
+    checkVisibility();
+  });
+}
+$('panelToggle').addEventListener('click', () => {
+  const c = $('app').classList.toggle('collapsed');
+  $('panelToggle').textContent = c ? '설정 열기' : '설정 접기';
+  setTimeout(resize, 50);
+});
+
+// ---------- 시점 ----------
+const VIEWS = {
+  front: { pos: [0, 1.5, 12.5], tgt: [0, 0.8, -1.2] },
+  back: { pos: [0, 2.6, 27], tgt: [0, 0.9, -1.2] },
+  top: { pos: [0, 15, 4.5], tgt: [0, 0, -1.2] },
+  side: { pos: [-12.5, 4.2, 9.5], tgt: [0, 0.8, -1.2] },
+};
+let tween = null;
+function goView(name, instant = false) {
+  const v = VIEWS[name];
+  document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+  const to = { pos: new THREE.Vector3(...v.pos), tgt: new THREE.Vector3(...v.tgt) };
+  if (instant) { camera.position.copy(to.pos); controls.target.copy(to.tgt); return; }
+  tween = { from: { pos: camera.position.clone(), tgt: controls.target.clone() }, to, t0: performance.now() };
+}
+$('views').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { goView(b.dataset.view); track('view', { v: b.dataset.view }); } });
+
+// ---------- 선택·끌기 ----------
+const pointer = new THREE.Vector2();
+let down = null; // {x,y,pid,dragging,last}
+function pick(ev, list) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+  ray.setFromCamera(pointer, camera); ray.far = Infinity;
+  return ray.intersectObjects(list, false)[0];
+}
+const personMeshes = () => {
+  const arr = [];
+  for (const [id, o] of objs) if (id !== 'cond' || ui.conductor) arr.push(...o.meshes);
+  return arr;
+};
+function clampPos(o) {
+  o.x = Math.max(-STAIR_W / 2 + 0.2, Math.min(STAIR_W / 2 - 0.2, o.x));
+  o.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D - 0.2, o.z));
+}
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  const hit = pick(ev, personMeshes());
+  down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null };
+  if (down.pid != null) {
+    controls.enabled = false;
+    if (down.pid !== 'cond') {
+      const multi = ev.shiftKey || ev.ctrlKey || ev.metaKey || ui.multi;
+      if (multi) { selected.has(down.pid) ? selected.delete(down.pid) : selected.add(down.pid); down.toggled = true; }
+      else if (!selected.has(down.pid)) { selected.clear(); selected.add(down.pid); }
+      state.people.forEach(placePerson); renderSelection();
+    }
+  }
+}, { capture: true });
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (down && down.pid != null) {
+    if (!down.dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) {
+      down.dragging = true;
+      if (down.pid !== 'cond' && down.toggled && !selected.has(down.pid)) selected.add(down.pid);
+    }
+    if (!down.dragging) return;
+    const hit = pick(ev, walkable); if (!hit) return;
+    if (down.last) {
+      const dx = hit.point.x - down.last.x, dz = hit.point.z - down.last.z;
+      const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
+      movers.forEach((m) => { m.x += dx; m.z += dz; clampPos(m); m.manual = true; });
+      if (down.pid === 'cond') placeConductor(); else movers.forEach(placePerson);
+    }
+    down.last = hit.point.clone();
+    $('tip').style.display = 'none';
+    return;
+  }
+  if (down) return;
+  const hit = pick(ev, personMeshes());
+  const tip = $('tip');
+  if (hit && hit.object.userData.pid !== 'cond') {
+    const p = state.people.find((q) => q.id === hit.object.userData.pid);
+    if (p) {
+      const hid = p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐' : '';
+      tip.textContent = `${presetByKey(p.preset).name} ${p.gender === 'F' ? '여' : '남'} · ${p.height}cm${p.part !== 'U' ? ' · ' + PART_NAMES[p.part] : ''}${hid}`;
+      const rect = view.getBoundingClientRect();
+      tip.style.left = ev.clientX - rect.left + 14 + 'px'; tip.style.top = ev.clientY - rect.top + 14 + 'px';
+      tip.style.display = 'block';
+      return;
+    }
+  }
+  tip.style.display = 'none';
+});
+window.addEventListener('pointerup', (ev) => {
+  if (!down) return;
+  const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5;
+  if (down.dragging) {
+    const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
+    movers.forEach((m) => {
+      if (m.z < 0) { const t = Math.min(CFG.NTIER, Math.max(1, Math.ceil(-m.z / CFG.TIER_D))); m.z = tierZ(t); m.tier = t; }
+    });
+    if (down.pid === 'cond') placeConductor(); else movers.forEach(placePerson);
+    scheduleVisibility(); save();
+    track('drag', { n: movers.length, cond: down.pid === 'cond' });
+  } else if (down.pid == null && !moved && ev.target === renderer.domElement && !(ev.shiftKey || ui.multi)) {
+    selected.clear(); state.people.forEach(placePerson); renderSelection();
+  }
+  controls.enabled = true;
+  down = null;
+});
+
+// ---------- 루프 ----------
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h;
+  camera.fov = w / h < 1 ? 60 : 40;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+function loop(now) {
+  if (tween) {
+    const k = Math.min(1, (now - tween.t0) / 700), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    camera.position.lerpVectors(tween.from.pos, tween.to.pos, e);
+    controls.target.lerpVectors(tween.from.tgt, tween.to.tgt, e);
+    if (k >= 1) tween = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+
+// ---------- 시작 ----------
+// 주소로 설정 넣기 (예: ?f=E&c=p4&n=k4F24,k4M16&view=top)
+function fromQuery() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('n')) return false;
+  state = DEFAULT();
+  for (const part of q.get('n').split(',')) {
+    const m = part.match(/^(k\d)([FM])(\d+)$/);
+    if (m && presetByKey(m[1])) for (let i = 0; i < Math.min(120, +m[3]); i++) addPerson(m[1], m[2]);
+  }
+  if (FORMATIONS[q.get('f')]) state.formation = q.get('f');
+  if (CHOIRS[q.get('c')]) state.choir = q.get('c');
+  if (q.get('cm') === 'tall') state.centerMode = 'tall';
+  assignParts(state.people, state.choir, true);
+  return true;
+}
+const query = new URLSearchParams(location.search);
+if (!fromQuery() && !load()) seedDefault();
+if (query.get('h') === '1') { ui.heights = true; $('tHeight').checked = true; }
+resize();
+goView(VIEWS[query.get('view')] ? query.get('view') : 'front', true);
+syncAll();
+const anyManual = state.people.some((p) => p.manual);
+if (anyManual) { updateArea(); state.people.forEach(placePerson); renderPanel(); scheduleVisibility(); }
+else doArrange();
+track('open', { mobile: matchMedia('(max-width: 760px)').matches });
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
