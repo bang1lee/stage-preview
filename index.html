@@ -103,6 +103,12 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 .team-row{margin:0 0 6px}
 .radio{display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:14px}
 #teamSelect{max-width:100%;min-width:200px}
+input[type=password]{font:inherit;width:150px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.err{color:var(--accent);font-weight:600}
+#pinTitle{margin:4px 0 6px}
+#roBanner{display:none;margin:0 0 10px}
+body.ro #roBanner{display:block}
+body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #secOrder,body.ro #selSec,body.ro #reset{pointer-events:none;opacity:.5}
 @media (max-width: 760px){
   #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
   #view,#panel{min-width:0}
@@ -129,7 +135,9 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
   <aside id="panel">
     <h1>무대 미리보기</h1>
     <p class="sub">12/25 크리스마스 특별 음악회 · 우리 팀이 서는 모습</p>
-    <div class="row team-row"><span id="teamLabel" class="pill"></span><button class="sm" id="changeTeam">팀 바꾸기</button></div>
+    <div class="row team-row"><span id="teamLabel" class="pill"></span><button class="sm" id="changeTeam">팀 바꾸기</button><button class="sm" id="editTeam" hidden>편집하기</button></div>
+    <p class="hint" id="saveStatus"></p>
+    <div class="warn" id="roBanner">보기 전용이에요. 다른 팀이 세팅한 모습을 볼 수 있어요. 고치려면 그 팀 비밀번호가 필요해요.<br><button id="roEdit">비밀번호 넣고 편집하기</button></div>
     <div class="row" id="helpBtns"><button id="openHelp">도움말</button><button id="openTour">튜토리얼 다시 보기</button></div>
     <p class="hint intro">우리 팀 인원과 배치를 넣으면 계단에 서는 모습을 3D로 미리 볼 수 있어요. 객석에서 얼굴이 가려지는 사람이 없도록 자동으로 세워 줘요.</p>
 
@@ -274,7 +282,10 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
       </ul>
 
       <h3>자주 묻는 질문</h3>
-      <p><b>넣은 내용은 어디에 저장되나요?</b> 지금 쓰는 브라우저에만 저장돼요. 같은 컴퓨터·브라우저로 다시 열면 이어서 볼 수 있어요. 이름은 다른 곳으로 보내지 않아요.</p>
+      <p><b>넣은 내용은 어디에 저장되나요?</b> 팀마다 따로, 바꿀 때마다 자동으로 저장돼요. 편집 권한이 있으면 모든 기기에 저장돼서, 회의 때 다른 컴퓨터로 같은 팀을 열어도 이어서 볼 수 있어요 (사람 이름 포함). 위쪽에 마지막 저장 시각이 보여요.</p>
+      <p><b>다른 팀 것도 볼 수 있나요?</b> 네. '팀 바꾸기'에서 다른 팀을 고르고 '보기만 할게요'를 누르면 그 팀이 세팅한 배치를 볼 수 있어요. 사람 이름은 보이지 않고, 고칠 수도 없어요.</p>
+      <p><b>비밀번호는 무엇인가요?</b> 팀 배치를 고칠 수 있는 열쇠예요. 그 팀을 처음 편집하는 분이 정하고(4자리 이상), 팀 안에서만 나눠 주세요. 한 번 넣은 기기는 기억해요. 잊었으면 방송실 담당자에게 물어보세요.</p>
+      <p><b>설문에 없는 팀도 쓸 수 있나요?</b> 네. '목록에 없어요 (새 팀 만들기)'로 팀 이름을 넣고 비밀번호를 정하면, 다음부터 목록에 나와요.</p>
       <p><b>실제와 똑같나요?</b> 계단은 실측 치수예요. 무대 바닥 깊이·무대 높이·피아노 위치 등 일부는 사진으로 추정한 값이라 조금 다를 수 있어요. 사람 키는 연령별 평균 범위로 정해지고 직접 고칠 수 있어요.</p>
       <p><b>처음부터 다시 하고 싶어요.</b> 맨 아래 '처음 상태로'를 누르세요.</p>
     </div>
@@ -283,19 +294,29 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 
 <div id="teamModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="teamTitle" hidden>
   <div class="modal-card team-card">
-    <div class="modal-head"><h2 id="teamTitle">어느 팀인가요?</h2></div>
+    <div class="modal-head"><h2 id="teamTitle">어느 팀인가요?</h2><button id="teamClose" hidden>닫기</button></div>
     <div class="modal-body">
-      <p>시작하기 전에 팀을 골라 주세요.</p>
-      <div class="row"><label>순서</label>
-        <label class="radio"><input type="radio" name="tpart" value="1부" checked> 1부 (주일학교)</label>
-        <label class="radio"><input type="radio" name="tpart" value="2부"> 2부 (각 회·단체)</label>
+      <div id="pickBox">
+        <p>시작하기 전에 팀을 골라 주세요. 다른 팀을 골라 그 팀이 세팅한 모습을 볼 수도 있어요.</p>
+        <div class="row"><label>순서</label>
+          <label class="radio"><input type="radio" name="tpart" value="1부" checked> 1부 (주일학교)</label>
+          <label class="radio"><input type="radio" name="tpart" value="2부"> 2부 (각 회·단체)</label>
+        </div>
+        <div class="row" id="teamPickRow"><label>팀</label><select id="teamSelect"></select></div>
+        <div class="row" id="teamTypeRow"><label>팀 이름</label><input type="text" id="teamInput" maxlength="40" placeholder="예: ○○교회"></div>
+        <label class="toggle" id="teamLoadRow"><input type="checkbox" id="teamLoad" checked> 설문에 적은 인원·배치·합창 형태 불러오기</label>
+        <p class="hint" id="teamMsg"></p>
+        <p class="hint err" id="teamErr"></p>
+        <div class="row"><button class="primary" id="teamGo" disabled>다음</button></div>
+        <p class="hint">팀이 고친 배치는 모든 기기에 저장돼요(사람 이름 포함). 다른 팀은 배치만 볼 수 있고 이름은 보이지 않아요. 고치려면 그 팀 비밀번호가 필요해요. 방송실 담당자는 모든 팀을 볼 수 있어요. 사용 기록(이름 제외)은 방송 준비에 참고로 쓰여요.</p>
       </div>
-      <div class="row" id="teamPickRow"><label>팀</label><select id="teamSelect"></select></div>
-      <div class="row" id="teamTypeRow"><label>팀 이름</label><input type="text" id="teamInput" maxlength="40" placeholder="예: ○○교회"></div>
-      <label class="toggle" id="teamLoadRow"><input type="checkbox" id="teamLoad" checked> 설문에 적은 인원·배치·합창 형태 불러오기</label>
-      <p class="hint" id="teamMsg"></p>
-      <p class="hint">이 화면에서 고른 배치·인원 같은 사용 기록(팀 이름 포함)은 방송 준비에 참고로 쓰여요. 사람 이름은 보내지 않아요.</p>
-      <div class="row"><button class="primary" id="teamGo" disabled>시작하기</button></div>
+      <div id="pinBox" hidden>
+        <h3 id="pinTitle"></h3>
+        <p id="pinMsg"></p>
+        <div class="row"><label>비밀번호</label><input type="password" id="pinInput" maxlength="20" autocomplete="off"></div>
+        <p class="hint err" id="pinErr"></p>
+        <div class="row"><button class="primary" id="pinGo">편집하기</button><button id="viewOnly">보기만 할게요</button><button id="pinBack">뒤로</button></div>
+      </div>
     </div>
   </div>
 </div>
@@ -335,6 +356,8 @@ let state = DEFAULT();
 const ui = { hidden: true, names: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
 const selected = new Set();
 let lastWarnings = [];
+let readOnly = false; // 보기 전용 (다른 팀 보기)
+let serverTimer = 0;
 let teamFill = false; // 설문 인원으로 채웠음 (연령·성별은 임시)
 let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
 
@@ -347,20 +370,37 @@ function seedDefault() {
   [['k1', 'F', 4], ['k1', 'M', 3], ['k2', 'F', 5], ['k2', 'M', 3]].forEach(([k, g, n]) => { for (let i = 0; i < n; i++) addPerson(k, g); });
   assignParts(state.people, state.choir, true);
 }
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
-function load() {
+const teamKey = (t) => `${STORE_KEY}:${t.part}|${t.name}`;
+function localTeamKeys() {
+  const out = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(STORE_KEY + ':')) out.push(k.slice(STORE_KEY.length + 1)); } } catch (e) {}
+  return out;
+}
+function loadLocal(t) {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (s && Array.isArray(s.people) && FORMATIONS[s.formation] && CHOIRS[s.choir]) { state = { ...DEFAULT(), ...s }; return true; }
+    const s = JSON.parse(localStorage.getItem(t ? teamKey(t) : STORE_KEY) || 'null');
+    if (s && Array.isArray(s.people) && FORMATIONS[s.formation] && CHOIRS[s.choir]) return s;
   } catch (e) {}
+  return null;
+}
+function save() {
+  if (readOnly) return; // 보기 전용은 저장하지 않음
+  state._savedAt = Date.now();
+  try { localStorage.setItem(team ? teamKey(team) : STORE_KEY, JSON.stringify(state)); } catch (e) {}
+  scheduleServerSave();
+}
+function load() {
+  const s0 = (team && loadLocal(team)) || (!team || team.mode === 'view' ? null : loadLocal(null));
+  if (s0) { state = { ...DEFAULT(), ...s0 }; return true; }
   return false;
 }
 
 // ---------- 팀·사용 기록 ----------
 // APP_URL: Apps Script 웹앱 주소(…/exec). 비어 있으면 팀 목록 없이 직접 입력, 기록은 보내지 않음.
-const APP_URL = '';
+const APP_URL_PROD = ''; // ← Apps Script 웹앱 주소 (…/exec)
+const APP_URL = (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).get('app')) || APP_URL_PROD;
 const TEAM_KEY = 'stage-sim-team-v1';
-let team = null; // { name, part }
+let team = null; // { name, part, mode: 'edit' | 'view' | 'local' }
 try { team = JSON.parse(localStorage.getItem(TEAM_KEY) || 'null'); } catch (e) {}
 const SESSION = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const T0 = Date.now();
@@ -1329,6 +1369,7 @@ function clampPos(o) {
   o.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D - 0.2, o.z));
 }
 renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (readOnly) { down = null; return; } // 보기 전용: 화면 돌리기만
   const hit = pick(ev, personMeshes());
   down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null, base: null };
   if (down.pid != null) {
@@ -1639,84 +1680,228 @@ $('help').addEventListener('click', (e) => { if (e.target === $('help')) $('help
 // 처음 온 사람에게는 자동으로 (주소에 tour=0이면 안 함)
 let tourSeen = false;
 try { tourSeen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
-let teamList = null; // 설문 응답에서 온 팀 목록
-// 팀 목록: 웹앱이 있으면 응답 시트에서 바로, 없거나 실패하면 teams.json(설문 응답에서 만든 목록)
+let teamList = null; // 팀 목록 (설문 + 직접 만든 팀)
+// 팀 목록: 웹앱이 있으면 거기서(설문+저장된 팀), 없거나 실패하면 teams.json. 이 브라우저에 저장된 팀도 더함
 async function loadTeams() {
   const get = async (url) => { const r = await fetch(url, { cache: 'no-store' }); const j = await r.json(); return Array.isArray(j.teams) ? j.teams : null; };
-  if (APP_URL) { try { const t = await get(APP_URL + '?action=teams'); if (t) return t; } catch (e) {} }
-  try { return (await get('teams.json')) || []; } catch (e) { return []; }
+  let list = null;
+  if (APP_URL) { try { list = await get(APP_URL + '?action=teams'); } catch (e) {} }
+  if (!list) { try { list = (await get('teams.json')) || []; } catch (e) { list = []; } }
+  const have = new Set(list.map((t) => t.part + '|' + t.name));
+  for (const k of localTeamKeys()) if (!have.has(k)) { const [part, name] = k.split('|'); list.push({ name, part, local: true }); }
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 }
 const OTHER = '__other__';
+const pickedPart = () => document.querySelector('input[name=tpart]:checked').value;
+function pickedTeam() {
+  const part = pickedPart(), v = $('teamSelect').value;
+  const t = v !== OTHER && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
+  return { t, part, name: t ? t.name : $('teamInput').value.trim().slice(0, 40) };
+}
 function renderTeamPicker() {
-  const part = document.querySelector('input[name=tpart]:checked').value;
+  const part = pickedPart();
   const list = (teamList || []).filter((t) => t.part === part);
   const sel = $('teamSelect');
   sel.innerHTML = '';
   const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
   add('', list.length ? '팀을 고르세요' : (teamList === null ? '목록을 불러오는 중…' : '목록이 없어요 — 아래에서 직접 입력'));
-  list.forEach((t, i) => add(String(i), t.name));
-  add(OTHER, '목록에 없어요 (직접 입력)');
+  list.forEach((t, i) => add(String(i), t.name + (t.saved ? ' · 저장된 배치 있음' : '')));
+  add(OTHER, '목록에 없어요 (새 팀 만들기)');
   if (!list.length && teamList !== null) sel.value = OTHER;
   updateTeamForm();
 }
 function updateTeamForm() {
-  const v = $('teamSelect').value;
-  const typing = v === OTHER;
+  const typing = $('teamSelect').value === OTHER;
   $('teamTypeRow').style.display = typing ? '' : 'none';
-  const part = document.querySelector('input[name=tpart]:checked').value;
-  const t = !typing && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
-  $('teamLoadRow').style.display = t && (t.total || t.formation || t.choir) ? '' : 'none';
-  $('teamMsg').textContent = t ? `설문 응답: ${t.total ? t.total + '명 · ' : ''}${t.formation ? t.formation + ' 배치 · ' : ''}${t.choir && CHOIRS[t.choir] ? CHOIRS[t.choir].name : ''}`.replace(/ · $/, '') : '';
+  const { t } = pickedTeam();
+  $('teamLoadRow').style.display = t && (t.total || t.formation || t.choir) && !t.saved ? '' : 'none';
+  $('teamMsg').textContent = t && t.survey ? `설문 응답: ${t.total ? t.total + '명 · ' : ''}${t.formation ? t.formation + ' 배치 · ' : ''}${t.choir && CHOIRS[t.choir] ? CHOIRS[t.choir].name : ''}`.replace(/ · $/, '') : '';
   $('teamGo').disabled = typing ? !$('teamInput').value.trim() : !t;
+  $('teamErr').textContent = '';
 }
+function showStep(step) { $('pickBox').hidden = step !== 'pick'; $('pinBox').hidden = step !== 'pin'; }
 function openTeamModal() {
-  $('teamModal').hidden = false;
+  $('teamModal').hidden = false; showStep('pick');
+  $('teamClose').hidden = !team;
   if (team) { const r = document.querySelector(`input[name=tpart][value="${team.part}"]`); if (r) r.checked = true; }
   renderTeamPicker();
-  if (teamList === null) loadTeams().then((l) => { teamList = l; renderTeamPicker(); });
+  loadTeams().then((l) => { teamList = l; renderTeamPicker(); });
 }
 document.querySelectorAll('input[name=tpart]').forEach((r) => r.addEventListener('change', renderTeamPicker));
 $('teamSelect').addEventListener('change', updateTeamForm);
 $('teamInput').addEventListener('input', updateTeamForm);
-$('teamGo').addEventListener('click', () => {
-  const part = document.querySelector('input[name=tpart]:checked').value;
-  const v = $('teamSelect').value;
-  const t = v !== OTHER && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
-  const prev = team && team.name;
-  team = { name: t ? t.name : $('teamInput').value.trim().slice(0, 40), part };
+$('teamClose').addEventListener('click', () => { $('teamModal').hidden = true; });
+
+// ---- 비밀번호 단계 ----
+let pending = null; // { t, part, name, resp, mode: 'set' | 'enter' }
+async function api(kind, body) {
+  const r = await fetch(APP_URL, { method: 'POST', body: JSON.stringify({ kind, ...body }) });
+  return r.json();
+}
+function busy(on) { ['teamGo', 'pinGo', 'viewOnly'].forEach((id) => { $(id).disabled = on; }); }
+async function startTeam(t, part, name) {
+  if (!APP_URL) return finishTeam({ name, part, pin: null, mode: 'local' }, { t });
+  busy(true);
+  let resp;
+  try { resp = await api('open', { part, name, pin: getPin(part, name) }); }
+  catch (e) { busy(false); $('teamErr').textContent = '연결에 실패했어요. 인터넷을 확인하고 다시 눌러 주세요.'; return; }
+  busy(false);
+  if (resp.ok && resp.canEdit) return finishTeam({ name, part, pin: getPin(part, name), mode: 'edit' }, { t, server: resp });
+  if (resp.wrongPin) forgetPin(part, name);
+  pending = { t, part, name, resp, mode: resp.needPin ? 'set' : 'enter' };
+  showPinStep();
+}
+function showPinStep() {
+  const { name, resp, mode } = pending;
+  showStep('pin');
+  $('pinTitle').textContent = name;
+  $('pinMsg').textContent = mode === 'set'
+    ? '이 팀은 아직 비밀번호가 없어요. 편집할 분이 비밀번호를 정해 주세요 (4자리 이상). 팀 안에서만 나누고, 잊으면 방송실 담당자에게 물어보세요.'
+    : '이 팀은 비밀번호가 있어요. 고치려면 비밀번호를 넣어 주세요. 보기만 하려면 \'보기만 할게요\'를 누르세요.';
+  $('pinGo').textContent = mode === 'set' ? '비밀번호 정하고 편집하기' : '편집하기';
+  $('viewOnly').hidden = mode === 'set' && !(resp && resp.state);
+  $('pinErr').textContent = '';
+  $('pinInput').value = '';
+  setTimeout(() => $('pinInput').focus(), 50);
+}
+$('pinBack').addEventListener('click', () => showStep('pick'));
+$('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('pinGo').click(); });
+$('pinGo').addEventListener('click', async () => {
+  const { t, part, name, mode } = pending;
+  const pin = $('pinInput').value.trim();
+  if (pin.length < 4) { $('pinErr').textContent = '4자리 이상 넣어 주세요.'; return; }
+  busy(true);
+  try {
+    if (mode === 'set') {
+      const r = await api('setPin', { part, name, pin, source: t && t.survey ? 'survey' : 'direct' });
+      if (!r.ok && r.error === 'exists') { busy(false); pending.mode = 'enter'; showPinStep(); $('pinErr').textContent = '방금 다른 분이 비밀번호를 정했어요. 그 비밀번호를 넣어 주세요.'; return; }
+      if (!r.ok) { busy(false); $('pinErr').textContent = '비밀번호를 정하지 못했어요. 다시 해 주세요.'; return; }
+    }
+    const r2 = await api('open', { part, name, pin });
+    busy(false);
+    if (!r2.canEdit) { $('pinErr').textContent = '비밀번호가 맞지 않아요. 모르면 방송실 담당자에게 물어보세요.'; track('pinWrong', {}); return; }
+    setPin(part, name, pin);
+    finishTeam({ name, part, pin, mode: 'edit' }, { t, server: r2 });
+  } catch (e) { busy(false); $('pinErr').textContent = '연결에 실패했어요. 다시 눌러 주세요.'; }
+});
+$('viewOnly').addEventListener('click', () => {
+  const { t, part, name, resp } = pending;
+  finishTeam({ name, part, pin: null, mode: 'view' }, { t, server: resp });
+});
+$('teamGo').addEventListener('click', () => { const { t, part, name } = pickedTeam(); if (name) startTeam(t, part, name); });
+
+// 비밀번호는 이 기기에만 기억 (팀마다)
+const PIN_KEY = 'stage-sim-pins-v1';
+const pins = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY) || '{}'); } catch (e) { return {}; } };
+const getPin = (part, name) => pins()[part + '|' + name] || '';
+function setPin(part, name, pin) { try { const m = pins(); m[part + '|' + name] = pin; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
+function forgetPin(part, name) { try { const m = pins(); delete m[part + '|' + name]; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
+
+// ---- 팀 열기 마무리: 저장된 배치 > 이 기기 저장 > 설문 값 > 기본 ----
+function validState(s) { return s && Array.isArray(s.people) && FORMATIONS[s.formation] && CHOIRS[s.choir]; }
+function applyState(s) {
+  state = { ...DEFAULT(), ...s };
+  selected.clear(); teamFill = false;
+  assignParts(state.people, state.choir);
+  syncAll(); syncInstruments(); renderInstPanel();
+  if (state.people.some((p) => p.manual)) { updateArea(); state.people.forEach((p) => placePerson(p)); renderPanel(); scheduleVisibility(); }
+  else doArrange();
+}
+function prefillFromSurvey(t, part) {
+  // 인원: 설문에는 연령·성별이 없어 1부는 초등 저·고학년, 2부는 성인으로 반반 넣음 (팀이 고침)
+  state = DEFAULT();
+  if (t.total > 0) {
+    const mix = part === '2부' ? [['k4', 'F'], ['k4', 'M']] : [['k1', 'F'], ['k1', 'M'], ['k2', 'F'], ['k2', 'M']];
+    for (let i = 0; i < Math.min(120, t.total); i++) { const [k, g] = mix[i % mix.length]; addPerson(k, g); }
+  } else { seedDefault(); }
+  if (FORMATIONS[t.formation]) state.formation = t.formation;
+  if (CHOIRS[t.choir]) state.choir = t.choir;
+  assignParts(state.people, state.choir, true);
+  applyState(state);
+  teamFill = t.total > 0; renderPanel();
+}
+function finishTeam(nt, { t = null, server = null } = {}) {
+  const prev = team;
+  team = { name: nt.name, part: nt.part, mode: nt.mode };
   try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (e) {}
   $('teamModal').hidden = true;
-  renderTeamLabel();
-  if (t && $('teamLoad').checked) {
-    // 인원: 설문에는 연령·성별이 없어 1부는 초등 저·고학년, 2부는 성인으로 반반 넣음 (팀이 고침)
-    if (t.total > 0) {
-      const n = Math.min(120, t.total);
-      const mix = part === '2부' ? [['k4', 'F'], ['k4', 'M']] : [['k1', 'F'], ['k1', 'M'], ['k2', 'F'], ['k2', 'M']];
-      state.people = []; selected.clear();
-      for (let i = 0; i < n; i++) { const [k, g] = mix[i % mix.length]; addPerson(k, g); }
-      teamFill = true;
-    }
-    if (FORMATIONS[t.formation]) state.formation = t.formation;
-    if (CHOIRS[t.choir]) state.choir = t.choir;
-    assignParts(state.people, state.choir, true);
-    syncAll();
-    doArrange();
+  setReadOnly(nt.mode === 'view');
+  const local = nt.mode !== 'view' ? loadLocal(team) : null;
+  const srv = server && validState(server.state) ? server.state : null;
+  if (srv && (!local || (server.updatedAt || 0) >= (local._savedAt || 0))) {
+    // 이 기기에 적어 둔 이름이 있으면 살림 (보기 전용은 이름이 빠져 옴)
+    if (local) { const names = new Map(local.people.map((p) => [p.id, p.name])); srv.people.forEach((p) => { if (!p.name && names.get(p.id)) p.name = names.get(p.id); }); }
+    applyState(srv);
+  } else if (local) {
+    applyState(local); scheduleServerSave();
+  } else if (t && t.survey && $('teamLoad').checked) {
+    prefillFromSurvey(t, nt.part); scheduleServerSave();
+  } else if (!prev || prev.name !== nt.name || prev.part !== nt.part) {
+    seedDefault(); applyState(state); scheduleServerSave();
   }
-  track('team', { fromList: !!t, loaded: !!(t && $('teamLoad').checked), changed: !!prev, surveyTotal: t ? t.total : null });
+  setSaveStatus(nt.mode === 'edit' && server && server.updatedAt ? `모든 기기에 저장됨 ${hhmm(server.updatedAt)}` : '');
+  renderTeamLabel();
+  track('team', { mode: nt.mode, fromList: !!t, survey: !!(t && t.survey), changed: !!prev && (prev.name !== nt.name), hadSaved: !!srv });
   flushLog();
   startTourIfNew();
-});
-$('changeTeam').addEventListener('click', openTeamModal);
-function renderTeamLabel() { $('teamLabel').textContent = team ? `${team.part} · ${team.name}` : '팀을 골라 주세요'; }
+}
+
+// ---- 보기 전용 ----
+function setReadOnly(on) {
+  readOnly = on;
+  document.body.classList.toggle('ro', on);
+  if (on) { selected.clear(); state.people.forEach((p) => placePerson(p)); renderSelection(); }
+}
+$('editTeam').addEventListener('click', () => { if (!team) return; openTeamModal(); startTeam(null, team.part, team.name); });
+$('roEdit').addEventListener('click', () => $('editTeam').click());
+
+// ---- 모든 기기 저장 (편집 권한이 있을 때, 바뀌고 3초 뒤) ----
+const hhmm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function setSaveStatus(t) { $('saveStatus').textContent = t; }
+function scheduleServerSave() {
+  if (!APP_URL || !team || team.mode !== 'edit' || readOnly) return;
+  const pin = getPin(team.part, team.name); if (!pin) return;
+  clearTimeout(serverTimer); setSaveStatus('저장 중…');
+  serverTimer = setTimeout(async () => {
+    const body = JSON.parse(JSON.stringify(state, (k, v) => (k.startsWith('_') && k !== '_savedAt' ? undefined : v)));
+    try {
+      const r = await api('save', { part: team.part, name: team.name, pin, state: body });
+      if (r.ok) setSaveStatus(`모든 기기에 저장됨 ${hhmm(r.updatedAt)}`);
+      else if (r.error === 'pin' || r.error === 'nopin') {
+        forgetPin(team.part, team.name); team.mode = 'view'; setReadOnly(true); renderTeamLabel();
+        setSaveStatus('비밀번호가 바뀌어 저장하지 못했어요. 다시 편집하려면 \'편집하기\'를 누르세요.');
+      } else setSaveStatus('저장하지 못했어요. 잠시 뒤 다시 저장할게요.');
+    } catch (e) { setSaveStatus('저장하지 못했어요 (인터넷 확인). 이 기기에는 저장돼 있어요.'); }
+  }, 3000);
+}
+function renderTeamLabel() {
+  $('teamLabel').textContent = team ? `${team.part} · ${team.name}${team.mode === 'view' ? ' · 보기 전용' : ''}` : '팀을 골라 주세요';
+  $('editTeam').hidden = !(team && team.mode === 'view' && APP_URL);
+}
 function startTourIfNew() {
   let seen = false;
   try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
   if (!seen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 400);
 }
+$('changeTeam').addEventListener('click', openTeamModal);
 renderTeamLabel();
-// 팀을 아직 안 골랐으면 먼저 팀 고르기 (팀 고르기는 꼭 해야 함). 주소에 team=0이면 건너뜀(확인용)
+// 시작: 팀을 아직 안 골랐으면 팀 고르기(꼭 해야 함). 골랐으면 서버의 더 새 저장을 받아 옴. 주소에 team=0이면 건너뜀(확인용)
 if (!team && query.get('team') !== '0') setTimeout(openTeamModal, 300);
-else if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
+else {
+  if (team) {
+    setReadOnly(team.mode === 'view');
+    if (APP_URL) {
+      api('open', { part: team.part, name: team.name, pin: team.mode === 'edit' ? getPin(team.part, team.name) : '' }).then((r) => {
+        if (!r.ok) return;
+        if (team.mode === 'edit' && !r.canEdit) { team.mode = 'view'; setReadOnly(true); renderTeamLabel(); setSaveStatus('비밀번호가 바뀌어 보기 전용으로 열었어요.'); }
+        const local = loadLocal(team);
+        if (validState(r.state) && (team.mode === 'view' || !local || (r.updatedAt || 0) > (local._savedAt || 0))) applyState(r.state);
+        if (team.mode === 'edit' && r.updatedAt) setSaveStatus(`모든 기기에 저장됨 ${hhmm(r.updatedAt)}`);
+      }).catch(() => {});
+    }
+  }
+  if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
+}
 if (query.get('tour') === '1') setTimeout(() => tourShow(+(query.get('step') || 0)), 700);
 if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
 requestAnimationFrame(loop);
