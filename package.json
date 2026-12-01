@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/core.test.js && node test/studio-optics.test.js"
+    "test": "node test/core.test.js && node test/studio-optics.test.js && node test/studio-cuesheet.test.js"
   }
 }
