@@ -130,7 +130,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
   button.sm{min-width:26px;padding:2px 4px}
 }
 </style>
-<link rel="stylesheet" href="studio/studio.css?v=20261202c">
+<link rel="stylesheet" href="studio/studio.css?v=20261202d">
 <script type="importmap">
 {"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -367,10 +367,10 @@ import {
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap, inFormation, visibility, reduceHidden, compareFormations,
 } from './core.js?v=20261201f';
-import { createLightingEngine } from './studio/lighting-engine.js?v=20261202c';
-import { createCameraRig } from './studio/camera-rig.js?v=20261202c';
-import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261202c';
-import { createStudioController } from './studio/studio-ui.js?v=20261202c';
+import { createLightingEngine } from './studio/lighting-engine.js?v=20261202d';
+import { createCameraRig } from './studio/camera-rig.js?v=20261202d';
+import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261202d';
+import { createStudioController } from './studio/studio-ui.js?v=20261202d';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -1655,16 +1655,45 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (k === 'k' && studioUI && studioUI.state.monitorOpen && studioUI.isStudio()) {
+    studioUI.markMoment();
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON' && studioUI && studioUI.state.monitorOpen && studioUI.isStudio() && studioUI.state.ptzControl?.pvwSplit) {
+    studioUI.takeActiveToPgm('cut');
+    e.preventDefault();
+    return;
+  }
+  if (studioUI && studioUI.state.monitorOpen && studioUI.isStudio() && (e.key.startsWith('Arrow') || k === '[' || k === ']' || k === '-' || k === '=')) {
+    studioUI.setKeyboardPtz(e.key, true);
+    e.preventDefault();
+    return;
+  }
   if (studioUI && (k === '1' || k === '2' || k === '3')) {
-    studioUI.selectCamera('cam' + k, { setPgm: true });
+    const pvwSplit = Boolean(studioUI.state.ptzControl?.pvwSplit);
+    studioUI.selectCamera('cam' + k, { setPgm: !pvwSplit });
     e.preventDefault();
     return;
   }
   if ('wasdqe'.includes(k) && k.length === 1) { keys.add(k); e.preventDefault(); }
-  if (e.key === 'Shift') keys.add('shift');
+  if (e.key === 'Shift') {
+    keys.add('shift');
+    if (studioUI) studioUI.setKeyboardPtz('shift', true);
+  }
 });
-window.addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); if (e.key === 'Shift') keys.delete('shift'); });
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.key.toLowerCase());
+  if (e.key === 'Shift') {
+    keys.delete('shift');
+    if (studioUI) studioUI.setKeyboardPtz('shift', false);
+  }
+  if (studioUI) studioUI.setKeyboardPtz(e.key, false);
+});
+window.addEventListener('blur', () => {
+  keys.clear();
+  if (studioUI) studioUI.setKeyboardPtz('clear', false);
+});
 let lastT = performance.now(), movedByKeys = false;
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3();
 function keyMove(dt) {

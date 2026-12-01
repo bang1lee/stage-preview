@@ -9,6 +9,10 @@ import {
   sortMarkers,
   defaultDemoMarkers,
   findNearestMarker,
+  normalizePose,
+  getCueEndPose,
+  compressMotionSamples,
+  evaluateCameraPoseAtTime,
   normalizeCameraCue,
   sortCameraCues,
   defaultDemoCameraCues,
@@ -30,6 +34,16 @@ import {
   decodeAudioPeaks,
   extractWaveformPeaksFromPcm,
 } from './cue-sheet.js';
+import {
+  SPEED_PRESETS,
+  SPEED_ORDER,
+  defaultGamepadSettings,
+  normalizeGamepadSettings,
+  applyDeadzoneCurve,
+  computePtzDelta,
+  extractButtonEdges,
+  readActiveGamepad,
+} from './gamepad-ptz.js';
 
 const STUDIO_STORE_KEY = 'stage-studio-v1';
 
@@ -52,10 +66,16 @@ export function defaultStudioState() {
     showCameraBodies: true,
     lighting: defaultLightingState(),
     cameras: defaultCamerasState(),
+    ptzControl: {
+      runMode: 'explore', // 'explore' | 'rehearsal' | 'auto'
+      pvwSplit: false,
+      glideSec: 2.0,
+      gamepad: defaultGamepadSettings(),
+    },
     cueSheet: {
       trackName: '',
       durationSec: DEMO_TRACK_DURATION_SEC,
-      autoFollowCam: true,
+      autoFollowCam: false,
       autoFollowLight: true,
       snapToMarker: true,
       markers: defaultDemoMarkers(),
@@ -121,6 +141,14 @@ function mergeStudioState(raw) {
       };
     });
   }
+  if (raw.ptzControl && typeof raw.ptzControl === 'object') {
+    out.ptzControl = {
+      runMode: ['explore', 'rehearsal', 'auto'].includes(raw.ptzControl.runMode) ? raw.ptzControl.runMode : 'explore',
+      pvwSplit: Boolean(raw.ptzControl.pvwSplit),
+      glideSec: clamp(Number(raw.ptzControl.glideSec ?? 2.0), 0, 8),
+      gamepad: normalizeGamepadSettings(raw.ptzControl.gamepad),
+    };
+  }
   if (raw.cueSheet && typeof raw.cueSheet === 'object') {
     const rawSheet = raw.cueSheet;
     const hasSeparated = Array.isArray(rawSheet.cameraCues) || Array.isArray(rawSheet.lightingCues);
@@ -128,10 +156,11 @@ function mergeStudioState(raw) {
       ? splitLegacyCueSheet(rawSheet.cues)
       : null;
     const legacyAuto = typeof rawSheet.autoFollow === 'boolean' ? rawSheet.autoFollow : true;
+    const rawAutoCam = typeof rawSheet.autoFollowCam === 'boolean' ? rawSheet.autoFollowCam : legacyAuto;
     out.cueSheet = {
       trackName: String(rawSheet.trackName || '').slice(0, 80),
       durationSec: clamp(Number(rawSheet.durationSec || DEMO_TRACK_DURATION_SEC), 4, 3600),
-      autoFollowCam: typeof rawSheet.autoFollowCam === 'boolean' ? rawSheet.autoFollowCam : legacyAuto,
+      autoFollowCam: out.ptzControl.runMode === 'explore' ? false : rawAutoCam,
       autoFollowLight: typeof rawSheet.autoFollowLight === 'boolean' ? rawSheet.autoFollowLight : legacyAuto,
       snapToMarker: typeof rawSheet.snapToMarker === 'boolean' ? rawSheet.snapToMarker : true,
       markers: Array.isArray(rawSheet.markers)
@@ -208,10 +237,25 @@ export function createStudioController({
     return merged;
   }
 
+  function cleanStudioState(st = studioState) {
+    return {
+      ...st,
+      cameras: (st.cameras || []).map((c) => {
+        const { _trackTight, ...rest } = c;
+        return rest;
+      }),
+    };
+  }
+
   function saveStudioState() {
     try {
-      localStorage.setItem(STUDIO_STORE_KEY, JSON.stringify(studioState));
+      localStorage.setItem(STUDIO_STORE_KEY, JSON.stringify(cleanStudioState(studioState)));
     } catch (e) {}
+  }
+
+  function scheduleSaveStudioState() {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = setTimeout(saveStudioState, 400);
   }
 
   // ---------- DOM 참조 ----------
@@ -254,6 +298,19 @@ export function createStudioController({
   let lastScrolledCamCueId = null;
   let lastScrolledLightCueId = null;
   let lastRenderedDockTab = dockTab;
+
+  // ---------- PS 조이스틱 · 가상 듀얼스틱 · 모먼트/오토모드 상태 ----------
+  let saveDebounceTimer = null;
+  let prevGamepadMask = 0;
+  let lastGamepadConnected = false;
+  let gamepadInfo = { connected: false, label: '', lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0 };
+  const virtualStick = { lx: 0, ly: 0, zoom: 0, draggingStick: false, draggingZoom: false };
+  const keyboardPtz = { left: false, right: false, up: false, down: false, zoomIn: false, zoomOut: false, shift: false };
+  let manualOverrideCamId = null;
+  let livePoseMode = '';
+  let momentToast = '';
+  const glideAnchorPoses = new Map(); // `${cueId}` -> 시작 포즈 스냅샷
+  const motionRec = { active: false, camId: null, startSec: 0, lastSampleSec: -1, samples: [] };
 
   const isStudio = () => studioState.role === 'studio';
   const activeCamCfg = () => studioState.cameras.find((c) => c.id === studioState.activeCam) || studioState.cameras[0];
@@ -312,15 +369,48 @@ export function createStudioController({
     renderLeftPanel();
   }
 
-  function applyShotToCam(camCfg, shotId) {
+  function shotPoseOf(camCfg, shotId) {
     const sp = SHOT_PRESETS.find((x) => x.id === shotId);
-    if (!sp || !camCfg) return;
+    if (!sp || !camCfg) return null;
     const cond = getConductor ? getConductor() : { x: 0, z: 2.8 };
     const tgt = sp.target === 'conductor' ? [cond.x, 1.35, cond.z] : sp.target;
     const { panDeg, tiltDeg, dist } = aimAnglesToTarget(camCfg.pos, tgt);
-    camCfg.panDeg = panDeg;
-    camCfg.tiltDeg = tiltDeg;
-    camCfg.focalMm35 = clamp(Math.round((36 * dist) / sp.widthM), 16, 200);
+    return normalizePose({
+      panDeg,
+      tiltDeg,
+      focalMm35: clamp(Math.round((36 * dist) / sp.widthM), 16, 200),
+      fStop: camCfg.fStop,
+    });
+  }
+
+  function applyShotToCam(camCfg, shotId) {
+    const pose = shotPoseOf(camCfg, shotId);
+    if (!pose || !camCfg) return;
+    camCfg.panDeg = pose.panDeg;
+    camCfg.tiltDeg = pose.tiltDeg;
+    camCfg.focalMm35 = pose.focalMm35;
+  }
+
+  function applyPoseToCam(camCfg, pose, { tight = true } = {}) {
+    if (!camCfg || !pose) return;
+    camCfg.modulation.enabled = false;
+    camCfg.panDeg = clamp(Number(pose.panDeg) || 0, -165, 165);
+    camCfg.tiltDeg = clamp(Number(pose.tiltDeg) || -6, -45, 45);
+    camCfg.focalMm35 = clamp(Number(pose.focalMm35) || 35, 16, 220);
+    if (Number.isFinite(pose.fStop)) {
+      camCfg.fStop = clamp(Number(pose.fStop), 1.4, 16);
+    }
+    camCfg._trackTight = tight;
+  }
+
+  function snapshotCamPose(camCfg) {
+    if (!camCfg) return null;
+    return normalizePose({
+      panDeg: camCfg.panDeg,
+      tiltDeg: camCfg.tiltDeg,
+      focalMm35: camCfg.focalMm35,
+      fStop: camCfg.fStop,
+    });
   }
 
   function syncDockCamClassesLite() {
@@ -337,21 +427,113 @@ export function createStudioController({
       const footZoom = tile.querySelector('.cam-tile-foot span:last-child');
       if (cObj && footZoom) footZoom.textContent = `${Math.round(cObj.focalMm35)}mm`;
     });
-    if (dockTab === 'ptz') renderOpticsCard();
+    const takeBtn = document.getElementById('btnTakePgm');
+    if (takeBtn) {
+      const isLive = cam.id === pgmCam.id;
+      takeBtn.classList.toggle('on', isLive);
+      takeBtn.textContent = isLive ? 'PGM 송출 중' : '주요 화각으로 전환';
+    }
+    if (dockTab === 'ptz') {
+      const camHead = dockEl.querySelector('.ptz-panel-title');
+      if (camHead) camHead.textContent = `${cam.label} (${cam.name}) PTZ 조작`;
+      syncPvwSplitDom();
+      const pEl = document.getElementById('camPan');
+      const tEl = document.getElementById('camTilt');
+      const fEl = document.getElementById('camFocal');
+      const fsEl = document.getElementById('camFstop');
+      if (pEl) pEl.value = cam.panDeg;
+      if (tEl) tEl.value = cam.tiltDeg;
+      if (fEl) fEl.value = cam.focalMm35;
+      if (fsEl) fsEl.value = cam.fStop;
+      const pv = document.getElementById('camPanVal');
+      const tv = document.getElementById('camTiltVal');
+      const fv = document.getElementById('camFocalVal');
+      const fsv = document.getElementById('camFstopVal');
+      if (pv) pv.textContent = `${Math.round(cam.panDeg)}°`;
+      if (tv) tv.textContent = `${cam.tiltDeg.toFixed(1)}°`;
+      if (fv) fv.textContent = `${Math.round(cam.focalMm35)}mm`;
+      if (fsv) fsv.textContent = `F${cam.fStop.toFixed(1)}`;
+      updatePadKnob();
+      renderOpticsCard();
+    }
   }
 
-  function applyCameraCueAction(cue, { triggerMix = true } = {}) {
+  function applyCameraCueAction(cue, { triggerMix = true, keepSelection = false } = {}) {
     if (!cue) return;
     const prevPgm = studioState.pgmCam;
     if (triggerMix && cue.transition === 'mix' && prevPgm !== cue.camId) {
       multiview.triggerMixTransition(450);
     }
     studioState.pgmCam = cue.camId;
-    studioState.activeCam = cue.camId;
+    if (!keepSelection && !studioState.ptzControl.pvwSplit) {
+      studioState.activeCam = cue.camId;
+    }
     const camCfg = studioState.cameras.find((c) => c.id === cue.camId);
-    if (cue.shotId && camCfg) applyShotToCam(camCfg, cue.shotId);
+    if (camCfg) {
+      const hasCustomPose = Boolean(cue.pose || (cue.motionKeyframes && cue.motionKeyframes.length >= 2));
+      if (hasCustomPose) {
+        if (!glideAnchorPoses.has(cue.id)) {
+          glideAnchorPoses.set(cue.id, snapshotCamPose(camCfg));
+        }
+      } else if (cue.shotId) {
+        camCfg.modulation.enabled = false;
+        camCfg._trackTight = false;
+        applyShotToCam(camCfg, cue.shotId);
+      }
+    }
     syncEngines();
     syncDockCamClassesLite();
+  }
+
+  function evaluatePoseForAllCameras(tSec, { forcePreview = false } = {}) {
+    if (!forcePreview && !studioState.cueSheet.autoFollowCam) {
+      livePoseMode = '';
+      return;
+    }
+    const camCues = studioState.cueSheet.cameraCues || [];
+    let anyChanged = false;
+    let pgmMode = '';
+
+    for (const c of studioState.cameras) {
+      if (!forcePreview && c.id === manualOverrideCamId) continue;
+      if (motionRec.active && c.id === motionRec.camId) continue;
+
+      const camList = camCues.filter((q) => q.camId === c.id);
+      const activeForCam = findActiveCue(camList, tSec);
+      const activeIdx = activeForCam ? camList.findIndex((q) => q.id === activeForCam.id) : -1;
+      const prevCueForCam = activeIdx > 0 ? camList[activeIdx - 1] : null;
+      let fallbackPose = null;
+      if (prevCueForCam && !getCueEndPose(prevCueForCam) && prevCueForCam.shotId) {
+        fallbackPose = shotPoseOf(c, prevCueForCam.shotId);
+      }
+      if (!fallbackPose && activeForCam) {
+        if (!glideAnchorPoses.has(activeForCam.id)) {
+          const def = DEFAULT_CAMERAS.find((d) => d.id === c.id);
+          glideAnchorPoses.set(activeForCam.id, snapshotCamPose(c) || snapshotCamPose(def));
+        }
+        fallbackPose = glideAnchorPoses.get(activeForCam.id);
+      }
+      const res = evaluateCameraPoseAtTime(camCues, c.id, tSec, {
+        pgmCamId: studioState.pgmCam,
+        prePositionWindowSec: 3.0,
+        fallbackPose,
+      });
+
+      if (res && res.pose) {
+        const isMoving = res.mode === 'glide' || res.mode === 'motion';
+        applyPoseToCam(c, res.pose, { tight: isMoving || res.mode === 'pose' });
+        if (c.id === studioState.pgmCam) pgmMode = res.mode;
+        anyChanged = true;
+      } else {
+        c._trackTight = false;
+      }
+    }
+
+    livePoseMode = pgmMode;
+    if (anyChanged) {
+      cameraRig.applyConfigs(studioState.cameras);
+      if (dockTab === 'ptz') syncPtzLiveUi();
+    }
   }
 
   function applyLightingCueAction(cue) {
@@ -362,18 +544,25 @@ export function createStudioController({
     });
   }
 
-  function evaluateCueTimelines(tSec, { force = false } = {}) {
-    if (studioState.cueSheet.autoFollowCam) {
+  function evaluateCueTimelines(tSec, { force = false, previewOnSeek = false } = {}) {
+    if (studioState.cueSheet.autoFollowCam || previewOnSeek) {
       const camCues = studioState.cueSheet.cameraCues || [];
       const activeCam = findActiveCue(camCues, tSec);
       if (activeCam && (force || activeCam.id !== lastTriggeredCamCueId)) {
+        const isNewCue = activeCam.id !== lastTriggeredCamCueId;
         lastTriggeredCamCueId = activeCam.id;
+        // 새 큐 전환 시 리허설 수동 개입(Override) 자동 복귀
+        if (isNewCue && manualOverrideCamId) {
+          manualOverrideCamId = null;
+          syncOverrideBannerDom();
+        }
         applyCameraCueAction(activeCam, { triggerMix: !force });
       } else if (!activeCam && force) {
         lastTriggeredCamCueId = null;
       }
+      evaluatePoseForAllCameras(tSec, { forcePreview: previewOnSeek });
     }
-    if (studioState.cueSheet.autoFollowLight) {
+    if (studioState.cueSheet.autoFollowLight || previewOnSeek) {
       const lightCues = studioState.cueSheet.lightingCues || [];
       const activeLight = findActiveCue(lightCues, tSec);
       if (activeLight && (force || activeLight.id !== lastTriggeredLightCueId)) {
@@ -491,7 +680,7 @@ export function createStudioController({
     ctx.fillStyle = '#0d0f12';
     ctx.fillRect(0, 0, w, h);
 
-    // 1) 상단 레인 (y: 2..15): 카메라 큐 구간 컬러 바
+    // 1) 상단 레인 (y: 2..15): 카메라 큐 구간 컬러 바 + 모먼트/모션 표시
     const camColors = { cam1: '#ef4444', cam2: '#38bdf8', cam3: '#f59e0b' };
     const camCues = studioState.cueSheet.cameraCues || [];
     ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
@@ -507,6 +696,20 @@ export function createStudioController({
       ctx.fillRect(x1, 3, Math.max(2, x2 - x1 - 1), 10);
       ctx.globalAlpha = 1;
       ctx.fillRect(x1, 2, 2, 13);
+
+      // 모션 테이크 구간 하이라이트
+      if (cue.motionKeyframes && cue.motionKeyframes.length >= 2) {
+        const motDur = cue.motionKeyframes[cue.motionKeyframes.length - 1].dt || 0;
+        const xEnd = clamp(((cue.timeSec + motDur) / dur) * w, x1 + 4, w);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x1, 2, Math.max(3, xEnd - x1), 2.5);
+      } else if (cue.pose) {
+        // 조이스틱 포즈 모먼트 골드 점
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(x1 + 1, 5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 2) 중앙 영역 (y: 18..69): 오디오 파형 막대
@@ -580,7 +783,7 @@ export function createStudioController({
     ctx.stroke();
   }
 
-  function seekTo(sec, { applyCue = true } = {}) {
+  function seekTo(sec, { applyCue = true, preview = applyCue } = {}) {
     const dur = getCueDurationSec();
     const t = clamp(Number(sec) || 0, 0, dur);
     virtualTimeSec = t;
@@ -589,9 +792,13 @@ export function createStudioController({
     }
     lastTriggeredCamCueId = null;
     lastTriggeredLightCueId = null;
+    manualOverrideCamId = null;
+    glideAnchorPoses.clear();
     if (applyCue) {
-      evaluateCueTimelines(t, { force: true });
+      evaluateCueTimelines(t, { force: true, previewOnSeek: Boolean(preview) });
+      if (preview) cameraRig.applyConfigs(studioState.cameras, { instant: true });
     }
+    syncOverrideBannerDom();
     updateTransportUi();
     drawWaveformCanvas();
   }
@@ -599,7 +806,7 @@ export function createStudioController({
   function startPlayback() {
     const dur = getCueDurationSec();
     if (virtualTimeSec >= dur - 0.15) {
-      seekTo(0, { applyCue: true });
+      seekTo(0, { applyCue: studioState.cueSheet.autoFollowCam });
     }
     playing = true;
     if (audioLoaded) {
@@ -620,7 +827,9 @@ export function createStudioController({
     } else {
       useAudioClock = false;
     }
-    evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+    if (studioState.cueSheet.autoFollowCam || studioState.cueSheet.autoFollowLight) {
+      evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+    }
     updateTransportUi();
   }
 
@@ -628,6 +837,7 @@ export function createStudioController({
     if (audioLoaded && useAudioClock) {
       virtualTimeSec = Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : virtualTimeSec;
     }
+    if (motionRec.active) stopAndSaveMotionTake();
     playing = false;
     useAudioClock = false;
     try { audioEl.pause(); } catch (e) {}
@@ -1040,7 +1250,7 @@ export function createStudioController({
     }
 
     document.getElementById('studioExportBtn').addEventListener('click', () => {
-      const payload = JSON.stringify(studioState, null, 2);
+      const payload = JSON.stringify(cleanStudioState(studioState), null, 2);
       const blob = new Blob([payload], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1071,7 +1281,7 @@ export function createStudioController({
     });
 
     document.getElementById('studioShareBtn').addEventListener('click', async () => {
-      const encoded = encodeShareHash(studioState);
+      const encoded = encodeShareHash(cleanStudioState(studioState));
       const url = new URL(location.href);
       url.searchParams.set('role', 'studio');
       url.hash = `studioJson=${encoded}`;
@@ -1482,8 +1692,13 @@ export function createStudioController({
       return '<div style="font-size:12px;color:#8f98a8;padding:8px">카메라 큐가 없습니다. 위 기점 버튼 [1][2][3]이나 빠른 기록을 눌러 추가하세요.</div>';
     }
     return cues.map((c) => {
+      const motDur = c.motionKeyframes && c.motionKeyframes.length >= 2
+        ? c.motionKeyframes[c.motionKeyframes.length - 1].dt
+        : 0;
       const tags = [
         c.shotId ? (SHOT_NAMES[c.shotId] || c.shotId) : '',
+        c.motionKeyframes ? `모션 ${motDur.toFixed(1)}s` : (c.pose ? `${Math.round(c.pose.focalMm35)}mm 포즈` : ''),
+        c.moveSec > 0 ? `Glide ${c.moveSec.toFixed(1)}s` : '',
         c.transition === 'mix' ? '디졸브' : '컷',
         c.note || '',
       ].filter(Boolean).join(' · ');
@@ -1678,8 +1893,11 @@ export function createStudioController({
     });
     if (tabKind === 'cam_cue') {
       document.getElementById('cueAutoFollowCamChk').addEventListener('change', (e) => {
-        studioState.cueSheet.autoFollowCam = e.target.checked;
-        saveStudioState();
+        if (e.target.checked) {
+          setRunMode(studioState.ptzControl.runMode === 'auto' ? 'auto' : 'rehearsal', { rerender: false });
+        } else {
+          setRunMode('explore', { rerender: false });
+        }
       });
     } else {
       document.getElementById('cueAutoFollowLightChk').addEventListener('change', (e) => {
@@ -1706,8 +1924,559 @@ export function createStudioController({
     waveCanvas.addEventListener('pointerup', () => { waveScrub = false; });
   }
 
+  // ---------- PS 조이스틱 · 가상 듀얼스틱 · 모먼트 마킹 · 모션 녹화 · 리허설/오토 제어 ----------
+
+  function setMomentToast(msg) {
+    momentToast = String(msg || '');
+    const el = document.getElementById('ptzMomentMsg');
+    if (el) el.textContent = momentToast;
+  }
+
+  function syncGamepadStatusDom() {
+    const dot = document.getElementById('gpStatusDot');
+    const txt = document.getElementById('gpStatusText');
+    if (dot) dot.classList.toggle('connected', Boolean(gamepadInfo.connected));
+    if (txt) {
+      txt.textContent = gamepadInfo.connected
+        ? `${gamepadInfo.label || '컨트롤러'} 연결됨`
+        : 'PS 패드 대기 (연결 후 버튼 1회 누름 · 가상 스틱/키보드 사용 가능)';
+    }
+  }
+
+  function syncOverrideBannerDom() {
+    const banner = document.getElementById('overrideBanner');
+    if (!banner) return;
+    const active = studioState.ptzControl.runMode === 'rehearsal' && Boolean(manualOverrideCamId);
+    banner.hidden = !active;
+    const labelEl = document.getElementById('overrideBannerText');
+    if (labelEl && active) {
+      labelEl.textContent = `${manualOverrideCamId.toUpperCase()} 수동 개입 중`;
+    }
+  }
+
+  function syncStickIndicatorsDom() {
+    const dotL = document.getElementById('gpLiveDotL');
+    if (dotL) {
+      const mx = clamp(gamepadInfo.lx, -1, 1);
+      const my = clamp(gamepadInfo.ly, -1, 1);
+      dotL.style.left = `${50 + mx * 40}%`;
+      dotL.style.top = `${50 + my * 40}%`;
+    }
+    const zoomFill = document.getElementById('gpZoomBarFill');
+    if (zoomFill) {
+      const z = clamp((gamepadInfo.r2 - gamepadInfo.l2) + (-gamepadInfo.ry), -1, 1);
+      const hPct = Math.min(50, Math.abs(z) * 50);
+      zoomFill.style.height = `${hPct}%`;
+      zoomFill.style.top = z >= 0 ? `${50 - hPct}%` : '50%';
+    }
+  }
+
+  function syncPvwSplitDom() {
+    const chk = document.getElementById('chkPvwSplit');
+    if (chk) chk.checked = Boolean(studioState.ptzControl.pvwSplit);
+    const ready = Boolean(studioState.ptzControl.pvwSplit && studioState.activeCam !== studioState.pgmCam);
+    const cutBtn = document.getElementById('btnPgmCut');
+    const mixBtn = document.getElementById('btnPgmMix');
+    if (cutBtn) cutBtn.classList.toggle('ready', ready);
+    if (mixBtn) mixBtn.classList.toggle('ready', ready);
+  }
+
+  function syncPtzLiveUi() {
+    const cam = activeCamCfg();
+    if (!cam) return;
+    const panEl = document.getElementById('camPan');
+    const tiltEl = document.getElementById('camTilt');
+    const focalEl = document.getElementById('camFocal');
+    if (panEl) panEl.value = cam.panDeg;
+    if (tiltEl) tiltEl.value = cam.tiltDeg;
+    if (focalEl) focalEl.value = cam.focalMm35;
+    const panV = document.getElementById('camPanVal');
+    const tiltV = document.getElementById('camTiltVal');
+    const focalV = document.getElementById('camFocalVal');
+    if (panV) panV.textContent = `${Math.round(cam.panDeg)}°`;
+    if (tiltV) tiltV.textContent = `${cam.tiltDeg.toFixed(1)}°`;
+    if (focalV) focalV.textContent = `${Math.round(cam.focalMm35)}mm`;
+
+    updatePadKnob();
+    if (dockEl) {
+      const footZoom = dockEl.querySelector(`[data-camtile="${cam.id}"] .cam-tile-foot span:last-child`);
+      if (footZoom) footZoom.textContent = `${Math.round(cam.focalMm35)}mm`;
+    }
+
+    syncStickIndicatorsDom();
+    syncPvwSplitDom();
+    syncOverrideBannerDom();
+    if (dockTab === 'ptz') renderOpticsCard();
+  }
+
+  function setRunMode(mode, { rerender = true } = {}) {
+    const next = ['explore', 'rehearsal', 'auto'].includes(mode) ? mode : 'explore';
+    studioState.ptzControl.runMode = next;
+    if (next === 'explore') {
+      studioState.cueSheet.autoFollowCam = false;
+      manualOverrideCamId = null;
+      setMomentToast('탐색 모드: 조이스틱으로 자유롭게 구도를 잡고 △ 모먼트를 마킹하세요.');
+    } else if (next === 'rehearsal') {
+      studioState.cueSheet.autoFollowCam = true;
+      manualOverrideCamId = null;
+      setMomentToast('리허설 모드: 큐시트를 따라가며 스틱 입력 시 즉시 수동 개입합니다.');
+    } else {
+      studioState.cueSheet.autoFollowCam = true;
+      studioState.cueSheet.autoFollowLight = true;
+      manualOverrideCamId = null;
+      if (motionRec.active) stopAndSaveMotionTake();
+      setMomentToast('오토 쇼런 모드: 마킹된 모먼트·Glide·조명을 무인 완주합니다 (스틱 잠금).');
+    }
+    lastTriggeredCamCueId = null;
+    if (next !== 'explore') {
+      evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+    }
+    saveStudioState();
+    syncEngines();
+    if (rerender && studioState.monitorOpen) renderDock();
+    else {
+      syncOverrideBannerDom();
+      updateTransportUi();
+    }
+  }
+
+  function setPvwSplit(on) {
+    studioState.ptzControl.pvwSplit = Boolean(on);
+    setMomentToast(
+      studioState.ptzControl.pvwSplit
+        ? 'PVW/PGM 분리 켜짐: 대기 카메라 구도를 잡고 CUT(×)/MIX(○)로 송출하세요.'
+        : '직관 모드: 선택한 카메라가 즉시 PGM으로 조작됩니다.',
+    );
+    saveStudioState();
+    syncEngines();
+    syncPvwSplitDom();
+  }
+
+  function takeActiveToPgm(transition = 'cut') {
+    if (!isStudio()) return;
+    const camId = studioState.activeCam;
+    const prevPgm = studioState.pgmCam;
+    if (transition === 'mix' && prevPgm !== camId) {
+      multiview.triggerMixTransition(450);
+    }
+    studioState.pgmCam = camId;
+    if (recording) {
+      recordCameraCue(camId, { transition, note: '라이브 송출 기록' });
+      return;
+    }
+    saveStudioState();
+    syncEngines();
+    syncDockCamClassesLite();
+    setMomentToast(`${camId.toUpperCase()} → PGM ${transition === 'mix' ? 'MIX(디졸브)' : 'CUT'} 송출`);
+  }
+
+  function markMoment({ label = '', transition = punchTransition, moveSec = studioState.ptzControl.glideSec } = {}) {
+    if (!isStudio()) return null;
+    const cam = activeCamCfg();
+    if (!cam) return null;
+    const pose = snapshotCamPose(cam);
+    const rawT = Math.round(getCurrentTimeSec() * 10) / 10;
+    const near = findNearestMarker(studioState.cueSheet.markers, rawT, 0.25);
+    let marker = near;
+    if (!marker) {
+      const mCount = studioState.cueSheet.markers.length + 1;
+      const mLabel = String(label || '').trim().slice(0, 40) || `모먼트 ${mCount} (${cam.label})`;
+      marker = normalizeMarker({
+        id: `mk_ptz_${Date.now().toString(36)}`,
+        timeSec: rawT,
+        label: mLabel,
+      }, studioState.cueSheet.markers.length);
+      studioState.cueSheet.markers = sortMarkers([...studioState.cueSheet.markers, marker]);
+    } else if (label) {
+      marker.label = String(label).trim().slice(0, 40);
+      studioState.cueSheet.markers = sortMarkers(studioState.cueSheet.markers);
+    }
+
+    const glideVal = Math.max(0, Math.min(12, Math.round((Number(moveSec) || 0) * 10) / 10));
+    const updated = upsertCameraCueAtTime(studioState.cueSheet.cameraCues, {
+      markerId: marker.id,
+      timeSec: marker.timeSec,
+      camId: cam.id,
+      shotId: '',
+      transition: transition || 'cut',
+      label: marker.label,
+      note: glideVal > 0 ? '조이스틱 모먼트 (Glide)' : '조이스틱 모먼트',
+      pose,
+      moveSec: glideVal,
+      motionKeyframes: null,
+    });
+    studioState.cueSheet.cameraCues = updated;
+    const saved = updated.find((c) => c.markerId === marker.id || Math.abs(c.timeSec - marker.timeSec) <= 0.25) || null;
+    if (saved) {
+      lastTriggeredCamCueId = saved.id;
+      glideAnchorPoses.set(saved.id, pose);
+    }
+    manualOverrideCamId = null;
+
+    camCueIoMessage = `${formatTimecode(marker.timeSec)} ${cam.label} 모먼트 마킹 (${Math.round(pose.focalMm35)}mm · Glide ${glideVal}s)`;
+    setMomentToast(camCueIoMessage);
+    saveStudioState();
+    syncDockTabCounts();
+    syncOverrideBannerDom();
+    if (dockTab === 'cam_cue') {
+      refreshMarkerListDom();
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = camCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return saved;
+  }
+
+  function overwriteActiveMomentPose() {
+    if (!isStudio()) return null;
+    const cam = activeCamCfg();
+    if (!cam) return null;
+    const curT = getCurrentTimeSec();
+    const camCues = studioState.cueSheet.cameraCues || [];
+    const activeAll = findActiveCue(camCues, curT);
+    const activeForCam = findActiveCue(camCues.filter((c) => c.camId === cam.id), curT);
+    const targetCue = (activeAll && activeAll.camId === cam.id ? activeAll : activeForCam) || activeAll;
+
+    if (!targetCue) {
+      return markMoment({ label: `${cam.label} 보정 모먼트` });
+    }
+    const nextPose = snapshotCamPose(cam);
+    targetCue.camId = cam.id;
+    targetCue.pose = nextPose;
+    targetCue.motionKeyframes = null;
+    targetCue.shotId = '';
+    if (!targetCue.note) targetCue.note = '리허설 구도 보정';
+    studioState.cueSheet.cameraCues = sortCameraCues(camCues);
+    glideAnchorPoses.set(targetCue.id, nextPose);
+    manualOverrideCamId = null;
+
+    const msg = `${formatTimecode(targetCue.timeSec)} ${cam.label} "${targetCue.label}" 구도 덮어쓰기 완료`;
+    camCueIoMessage = msg;
+    setMomentToast(msg);
+    saveStudioState();
+    syncOverrideBannerDom();
+    if (dockTab === 'cam_cue') {
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = msg;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return targetCue;
+  }
+
+  function stopAndSaveMotionTake() {
+    if (!motionRec.active) return null;
+    const cam = studioState.cameras.find((c) => c.id === motionRec.camId) || activeCamCfg();
+    const curT = getCurrentTimeSec();
+    const finalDt = Math.max(0.05, Math.round((curT - motionRec.startSec) * 100) / 100);
+    if (cam) {
+      motionRec.samples.push({
+        dt: finalDt,
+        panDeg: cam.panDeg,
+        tiltDeg: cam.tiltDeg,
+        focalMm35: cam.focalMm35,
+        fStop: cam.fStop,
+      });
+    }
+    const recCamId = cam?.id || motionRec.camId || 'cam1';
+    const startSec = motionRec.startSec;
+    const rawSamples = motionRec.samples;
+    motionRec.active = false;
+    motionRec.camId = null;
+    motionRec.samples = [];
+
+    const compressed = compressMotionSamples(rawSamples);
+    const btnRec = document.getElementById('btnMotionRec');
+    if (btnRec) {
+      btnRec.classList.remove('on');
+      btnRec.textContent = '● 모션 녹화 (□)';
+    }
+
+    if (!compressed || compressed.length < 2) {
+      return markMoment({ moveSec: 0 });
+    }
+
+    const near = findNearestMarker(studioState.cueSheet.markers, startSec, 0.25);
+    let marker = near;
+    if (!marker) {
+      marker = normalizeMarker({
+        id: `mk_mot_${Date.now().toString(36)}`,
+        timeSec: startSec,
+        label: `모션 · ${recCamId.toUpperCase()}`,
+      }, studioState.cueSheet.markers.length);
+      studioState.cueSheet.markers = sortMarkers([...studioState.cueSheet.markers, marker]);
+    }
+    const motDur = compressed[compressed.length - 1].dt;
+    const updated = upsertCameraCueAtTime(studioState.cueSheet.cameraCues, {
+      markerId: marker.id,
+      timeSec: marker.timeSec,
+      camId: recCamId,
+      shotId: '',
+      transition: punchTransition || 'mix',
+      label: marker.label,
+      note: `모션 테이크 (${motDur.toFixed(1)}s · ${compressed.length}키)`,
+      pose: normalizePose(compressed[0]),
+      moveSec: 0,
+      motionKeyframes: compressed,
+    });
+    studioState.cueSheet.cameraCues = updated;
+    const saved = updated.find((c) => c.markerId === marker.id || Math.abs(c.timeSec - marker.timeSec) <= 0.25) || null;
+    if (saved) lastTriggeredCamCueId = saved.id;
+
+    camCueIoMessage = `${formatTimecode(startSec)} ${recCamId.toUpperCase()} 모션 테이크 저장 (${motDur.toFixed(1)}s · ${compressed.length}키프레임)`;
+    setMomentToast(camCueIoMessage);
+    saveStudioState();
+    syncDockTabCounts();
+    if (dockTab === 'cam_cue') {
+      refreshMarkerListDom();
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = camCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return saved;
+  }
+
+  function toggleMotionTakeRecording() {
+    if (!isStudio()) return false;
+    if (motionRec.active) {
+      stopAndSaveMotionTake();
+      return false;
+    }
+    if (studioState.ptzControl.runMode === 'auto') {
+      setRunMode('rehearsal', { rerender: false });
+    }
+    if (!playing) startPlayback();
+    const cam = activeCamCfg();
+    const startSec = Math.round(getCurrentTimeSec() * 10) / 10;
+    motionRec.active = true;
+    motionRec.camId = cam.id;
+    motionRec.startSec = startSec;
+    motionRec.lastSampleSec = 0;
+    motionRec.samples = [{
+      dt: 0,
+      panDeg: cam.panDeg,
+      tiltDeg: cam.tiltDeg,
+      focalMm35: cam.focalMm35,
+      fStop: cam.fStop,
+    }];
+    const btnRec = document.getElementById('btnMotionRec');
+    if (btnRec) {
+      btnRec.classList.add('on');
+      btnRec.textContent = '■ 녹화 중지 (□)';
+    }
+    setMomentToast(`${cam.label} 모션 테이크 녹화 시작 — 스틱으로 움직인 뒤 □를 다시 누르세요.`);
+    return true;
+  }
+
+  function jumpToMoment(dir = 1) {
+    const cues = studioState.cueSheet.cameraCues || [];
+    const list = cues.length ? cues : (studioState.cueSheet.markers || []);
+    if (!list.length) return null;
+    const curT = getCurrentTimeSec();
+    let target = null;
+    if (dir < 0) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].timeSec < curT - 0.25) { target = list[i]; break; }
+      }
+      if (!target) target = list[0];
+    } else {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].timeSec > curT + 0.15) { target = list[i]; break; }
+      }
+      if (!target) target = list[list.length - 1];
+    }
+    if (target) {
+      seekTo(target.timeSec, { applyCue: true, preview: true });
+      setMomentToast(`${formatTimecode(target.timeSec)} "${target.label}" 모먼트로 이동`);
+    }
+    return target;
+  }
+
+  function resetActiveCameraPose() {
+    if (!isStudio()) return;
+    const cam = activeCamCfg();
+    const def = DEFAULT_CAMERAS.find((d) => d.id === cam.id) || DEFAULT_CAMERAS[0];
+    cam.modulation.enabled = false;
+    cam.panDeg = def.panDeg;
+    cam.tiltDeg = def.tiltDeg;
+    cam.focalMm35 = def.focalMm35;
+    cam._trackTight = true;
+    cameraRig.applyConfigs(studioState.cameras);
+    syncPtzLiveUi();
+    scheduleSaveStudioState();
+    setMomentToast(`${cam.label} 기본 화각으로 복원`);
+  }
+
+  function cycleSpeedPreset(dir = 1) {
+    const gpCfg = studioState.ptzControl.gamepad;
+    const idx = Math.max(0, SPEED_ORDER.indexOf(gpCfg.speedPreset));
+    const nextIdx = clamp(idx + dir, 0, SPEED_ORDER.length - 1);
+    gpCfg.speedPreset = SPEED_ORDER[nextIdx];
+    saveStudioState();
+    dockEl?.querySelectorAll('[data-gpspeed]').forEach((b) => {
+      b.classList.toggle('sec-on', b.dataset.gpspeed === gpCfg.speedPreset);
+    });
+    setMomentToast(`스틱 감도: ${SPEED_PRESETS[gpCfg.speedPreset]?.label || gpCfg.speedPreset}`);
+  }
+
+  function cycleActiveCamera(dir = 1) {
+    const ids = ['cam1', 'cam2', 'cam3'];
+    const idx = Math.max(0, ids.indexOf(studioState.activeCam));
+    const nextId = ids[(idx + dir + ids.length) % ids.length];
+    selectCamera(nextId, { setPgm: !studioState.ptzControl.pvwSplit });
+  }
+
+  function setKeyboardPtz(key, down) {
+    const k = String(key || '').toLowerCase();
+    const on = Boolean(down);
+    if (k === 'arrowleft') keyboardPtz.left = on;
+    else if (k === 'arrowright') keyboardPtz.right = on;
+    else if (k === 'arrowup') keyboardPtz.up = on;
+    else if (k === 'arrowdown') keyboardPtz.down = on;
+    else if (k === ']' || k === '=') keyboardPtz.zoomIn = on;
+    else if (k === '[' || k === '-') keyboardPtz.zoomOut = on;
+    else if (k === 'shift') keyboardPtz.shift = on;
+    else if (k === 'clear') {
+      keyboardPtz.left = keyboardPtz.right = keyboardPtz.up = keyboardPtz.down = false;
+      keyboardPtz.zoomIn = keyboardPtz.zoomOut = keyboardPtz.shift = false;
+    }
+  }
+
+  function readCombinedManualAxes() {
+    const gpCfg = studioState.ptzControl.gamepad;
+    let lx = virtualStick.lx;
+    let ly = virtualStick.ly;
+    let rx = 0;
+    let ry = 0;
+    let l2 = virtualStick.zoom < 0 ? Math.abs(virtualStick.zoom) : 0;
+    let r2 = virtualStick.zoom > 0 ? Math.abs(virtualStick.zoom) : 0;
+
+    if (gpCfg.enabled) {
+      const gp = readActiveGamepad();
+      if (gp.connected !== lastGamepadConnected || gp.label !== gamepadInfo.label) {
+        lastGamepadConnected = gp.connected;
+        gamepadInfo.connected = gp.connected;
+        gamepadInfo.label = gp.label;
+        syncGamepadStatusDom();
+      }
+      if (gp.connected) {
+        const dz = gpCfg.deadzone;
+        const cv = gpCfg.curve;
+        lx = clamp(lx + applyDeadzoneCurve(gp.axes[0], dz, cv), -1, 1);
+        ly = clamp(ly + applyDeadzoneCurve(gp.axes[1], dz, cv), -1, 1);
+        rx = clamp(rx + applyDeadzoneCurve(gp.axes[2], dz, cv), -1, 1);
+        ry = clamp(ry + applyDeadzoneCurve(gp.axes[3], dz, cv), -1, 1);
+        l2 = clamp(l2 + (gp.l2 > dz ? gp.l2 : 0), 0, 1);
+        r2 = clamp(r2 + (gp.r2 > dz ? gp.r2 : 0), 0, 1);
+
+        const edges = extractButtonEdges(gp.buttons, prevGamepadMask);
+        prevGamepadMask = edges.nextMask;
+        for (const action of edges.actions) handleGamepadAction(action);
+      } else {
+        prevGamepadMask = 0;
+      }
+    }
+
+    const kScale = keyboardPtz.shift ? 1.0 : 0.65;
+    const kx = (keyboardPtz.right ? 1 : 0) - (keyboardPtz.left ? 1 : 0);
+    const ky = (keyboardPtz.down ? 1 : 0) - (keyboardPtz.up ? 1 : 0);
+    const kz = (keyboardPtz.zoomIn ? 1 : 0) - (keyboardPtz.zoomOut ? 1 : 0);
+    lx = clamp(lx + kx * kScale, -1, 1);
+    ly = clamp(ly + ky * kScale, -1, 1);
+    if (kz > 0) r2 = clamp(r2 + kScale, 0, 1);
+    if (kz < 0) l2 = clamp(l2 + kScale, 0, 1);
+
+    const wasNonZero = Math.abs(gamepadInfo.lx) > 0.001
+      || Math.abs(gamepadInfo.ly) > 0.001
+      || Math.abs(gamepadInfo.l2) > 0.001
+      || Math.abs(gamepadInfo.r2) > 0.001
+      || Math.abs(gamepadInfo.ry) > 0.001;
+    const isNowZero = Math.abs(lx) <= 0.001
+      && Math.abs(ly) <= 0.001
+      && Math.abs(l2) <= 0.001
+      && Math.abs(r2) <= 0.001
+      && Math.abs(ry) <= 0.001;
+
+    gamepadInfo.lx = lx;
+    gamepadInfo.ly = ly;
+    gamepadInfo.rx = rx;
+    gamepadInfo.ry = ry;
+    gamepadInfo.l2 = l2;
+    gamepadInfo.r2 = r2;
+
+    if (wasNonZero && isNowZero) {
+      syncStickIndicatorsDom();
+    }
+
+    return { lx, ly, rx, ry, l2, r2 };
+  }
+
+  function applyManualPtzAxes(axes, dt) {
+    if (!isStudio()) return false;
+    if (studioState.ptzControl.runMode === 'auto') return false;
+    const cam = activeCamCfg();
+    if (!cam) return false;
+
+    const delta = computePtzDelta(axes, {
+      focalMm35: cam.focalMm35,
+      dt,
+      settings: studioState.ptzControl.gamepad,
+    });
+    if (!delta.active) return false;
+
+    if (studioState.ptzControl.runMode === 'rehearsal' && studioState.cueSheet.autoFollowCam) {
+      if (manualOverrideCamId !== cam.id) {
+        manualOverrideCamId = cam.id;
+        syncOverrideBannerDom();
+      }
+    }
+
+    cam.modulation.enabled = false;
+    cam.panDeg = clamp(cam.panDeg + delta.dPanDeg, -165, 165);
+    cam.tiltDeg = clamp(cam.tiltDeg + delta.dTiltDeg, -45, 45);
+    cam.focalMm35 = delta.nextFocalMm35;
+    cam._trackTight = true;
+    cameraRig.applyConfigs(studioState.cameras);
+    syncPtzLiveUi();
+    scheduleSaveStudioState();
+    return true;
+  }
+
+  function handleGamepadAction(action) {
+    if (!isStudio()) return;
+    if (action === 'toggle_play') togglePlayback();
+    else if (action === 'cycle_run_mode') {
+      const order = ['explore', 'rehearsal', 'auto'];
+      const next = order[(order.indexOf(studioState.ptzControl.runMode) + 1) % order.length];
+      setRunMode(next);
+    } else if (action === 'prev_cam') cycleActiveCamera(-1);
+    else if (action === 'next_cam') cycleActiveCamera(1);
+    else if (action === 'pgm_cut') takeActiveToPgm('cut');
+    else if (action === 'pgm_mix') takeActiveToPgm('mix');
+    else if (action === 'mark_moment') markMoment();
+    else if (action === 'toggle_motion_rec') toggleMotionTakeRecording();
+    else if (action === 'prev_moment') jumpToMoment(-1);
+    else if (action === 'next_moment') jumpToMoment(1);
+    else if (action === 'speed_up') cycleSpeedPreset(1);
+    else if (action === 'speed_down') cycleSpeedPreset(-1);
+    else if (action === 'reset_cam_pose') resetActiveCameraPose();
+    else if (action === 'overwrite_or_focus') {
+      if (manualOverrideCamId) overwriteActiveMomentPose();
+      else if (onFocusMainCamera) onFocusMainCamera(studioState.cameras.find((c) => c.id === studioState.pgmCam) || activeCamCfg());
+    }
+  }
   function renderDock() {
     if (!dockEl) return;
+    virtualStick.lx = 0;
+    virtualStick.ly = 0;
+    virtualStick.zoom = 0;
+    virtualStick.draggingStick = false;
+    virtualStick.draggingZoom = false;
     const prevScrollEl = document.getElementById('dockScrollArea');
     const prevScrollTop = prevScrollEl && lastRenderedDockTab === dockTab ? prevScrollEl.scrollTop : 0;
     lastRenderedDockTab = dockTab;
@@ -1718,6 +2487,10 @@ export function createStudioController({
     const mountList = MOUNT_PRESETS[cam.id] || [];
     const curT = getCurrentTimeSec();
     const durT = getCueDurationSec();
+    const runMode = studioState.ptzControl.runMode;
+    const pvwSplit = studioState.ptzControl.pvwSplit;
+    const gpCfg = studioState.ptzControl.gamepad;
+    const glideSec = studioState.ptzControl.glideSec;
 
     dockEl.innerHTML = `
       <div class="dock-top-fixed">
@@ -1775,12 +2548,112 @@ export function createStudioController({
       <div class="dock-scroll-area" id="dockScrollArea">
 
         ${dockTab === 'ptz' ? `
+          ${studioMode ? `
+            <div class="ptz-panel joystick-deck">
+              <div class="cue-subhead">
+                <h3 style="margin:0">리허설 · PS 조이스틱 PTZ</h3>
+                <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#cbd2df;cursor:pointer" title="켜면 대기(PVW) 카메라 구도를 맞춘 뒤 CUT/MIX로 송출">
+                  <input type="checkbox" id="chkPvwSplit" ${pvwSplit ? 'checked' : ''}> PVW/PGM 분리
+                </label>
+              </div>
+
+              <div class="run-mode-bar" role="group" aria-label="운용 모드">
+                <button data-runmode="explore" class="${runMode === 'explore' ? 'mode-on explore' : ''}">탐색 · 마킹</button>
+                <button data-runmode="rehearsal" class="${runMode === 'rehearsal' ? 'mode-on rehearsal' : ''}">리허설 (개입)</button>
+                <button data-runmode="auto" class="${runMode === 'auto' ? 'mode-on auto' : ''}">오토 쇼런</button>
+              </div>
+
+              <div class="gp-status-bar">
+                <span class="gp-dot ${gamepadInfo.connected ? 'connected' : ''}" id="gpStatusDot"></span>
+                <span class="gp-status-text" id="gpStatusText">${gamepadInfo.connected ? `${escHtml(gamepadInfo.label)} 연결됨` : 'PS 패드 대기 (버튼 1회 입력 · 가상 스틱/키보드 지원)'}</span>
+              </div>
+
+              <div class="override-banner" id="overrideBanner" ${(runMode === 'rehearsal' && manualOverrideCamId) ? '' : 'hidden'}>
+                <span id="overrideBannerText">${manualOverrideCamId ? `${manualOverrideCamId.toUpperCase()} 수동 개입 중` : '수동 개입 중'}</span>
+                <div class="override-banner-actions">
+                  <button id="btnOverwriteMoment" class="sec-on">현재 모먼트 덮어쓰기</button>
+                  <button id="btnResumeAuto">오토 복귀</button>
+                </div>
+              </div>
+
+              <div class="vstick-row">
+                <div class="vstick-col">
+                  <div class="vstick-pad" id="vStickPad" title="가상 아날로그 L스틱 (끌어서 팬·틸트, 놓으면 중앙 복귀)">
+                    <div class="vstick-live-dot" id="gpLiveDotL"></div>
+                    <div class="vstick-knob" id="vStickKnob"></div>
+                  </div>
+                  <span class="vstick-cap">Pan · Tilt (L)</span>
+                </div>
+
+                <div class="vstick-col zoom-col">
+                  <div class="vzoom-pad" id="vZoomPad" title="가상 줌 시소 (위로 줌인 R2 / 아래로 줌아웃 L2)">
+                    <div class="vzoom-fill" id="gpZoomBarFill"></div>
+                    <div class="vzoom-knob" id="vZoomKnob"></div>
+                  </div>
+                  <span class="vstick-cap">Zoom (L2/R2)</span>
+                </div>
+
+                <div class="vstick-controls">
+                  <div class="gp-speed-row">
+                    ${SPEED_ORDER.map((k) => `
+                      <button data-gpspeed="${k}" class="${gpCfg.speedPreset === k ? 'sec-on' : ''}">${k === 'fine' ? '정밀' : k === 'normal' ? '표준' : '고속'}</button>
+                    `).join('')}
+                  </div>
+                  <div class="gp-toggle-row">
+                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#cbd2df;cursor:pointer">
+                      <input type="checkbox" id="chkGpInvertY" ${gpCfg.invertY ? 'checked' : ''}> Y반전
+                    </label>
+                    <button id="btnResetCamPose" title="L3: 기본 화각 복원">앵글 리셋</button>
+                  </div>
+                  <div class="pvw-cut-row">
+                    <button id="btnPgmCut" class="cut-btn ${pvwSplit && cam.id !== pgmCam.id ? 'ready' : ''}" title="선택 카메라 PGM CUT (×)">CUT (×)</button>
+                    <button id="btnPgmMix" class="mix-btn ${pvwSplit && cam.id !== pgmCam.id ? 'ready' : ''}" title="선택 카메라 450ms 디졸브 송출 (○)">MIX (○)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="moment-action-bar">
+                <button id="btnMarkMoment" class="moment-mark-btn" title="현재 구도와 타임코드를 모먼트로 저장 (△ / K)">✨ 모먼트 마킹 (△)</button>
+                <button id="btnMotionRec" class="${motionRec.active ? 'on' : ''}" title="조이스틱 이동 궤적을 모션 테이크로 녹화 (□)">${motionRec.active ? '■ 녹화 중지 (□)' : '● 모션 녹화 (□)'}</button>
+              </div>
+
+              <div class="cue-row" style="justify-content:space-between;margin-top:4px">
+                <div style="display:flex;align-items:center;gap:4px">
+                  <span style="font-size:11px;color:#9ba3b2">이동(Glide)</span>
+                  <select id="selGlideSec" title="모먼트 전환 시 부드럽게 이동할 시간">
+                    <option value="0" ${glideSec === 0 ? 'selected' : ''}>즉시(고정)</option>
+                    <option value="1.5" ${glideSec === 1.5 ? 'selected' : ''}>1.5초</option>
+                    <option value="2" ${glideSec === 2 ? 'selected' : ''}>2.0초</option>
+                    <option value="3" ${glideSec === 3 ? 'selected' : ''}>3.0초</option>
+                    <option value="4" ${glideSec === 4 ? 'selected' : ''}>4.0초</option>
+                  </select>
+                </div>
+                <div style="display:flex;gap:4px">
+                  <button id="btnPrevMoment" title="이전 마킹 모먼트로 점프 (◀)">◀ 이전</button>
+                  <button id="btnNextMoment" title="다음 마킹 모먼트로 점프 (▶)">다음 ▶</button>
+                </div>
+              </div>
+
+              <details class="gp-map-details">
+                <summary>PS 조이스틱 &amp; 키보드 단축키 안내</summary>
+                <div class="gp-map-body">
+                  <div><b>L스틱 / 방향키</b>: 팬·틸트 (망원 시 자동 감속)</div>
+                  <div><b>L2·R2 / R스틱 / [ ]</b>: 가변 줌 아웃·인</div>
+                  <div><b>L1·R1 / 1·2·3키</b>: 카메라 선택 · <b>×/○/Enter</b>: CUT/MIX 송출</div>
+                  <div><b>△ / K키</b>: 연출 모먼트 마킹 · <b>□</b>: 모션 테이크 녹화</div>
+                  <div><b>◀▶</b>: 모먼트 앞뒤 점프 · <b>▲▼</b>: 감도 · <b>Options/Space</b>: 재생</div>
+                </div>
+              </details>
+              <div id="ptzMomentMsg" style="font-size:11px;color:#6ee7b7;min-height:14px">${escHtml(momentToast)}</div>
+            </div>
+          ` : ''}
+
           <div class="optics-card" id="opticsExplainCard"></div>
 
           ${studioMode ? `
             <div class="ptz-panel">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-                <h3 style="margin:0">${cam.label} (${cam.name}) PTZ 조작</h3>
+                <h3 class="ptz-panel-title" style="margin:0">${cam.label} (${cam.name}) PTZ 조작</h3>
                 <button id="btnTakePgm" class="${cam.id === pgmCam.id ? 'on' : ''}">${cam.id === pgmCam.id ? 'PGM 송출 중' : '주요 화각으로 전환'}</button>
               </div>
 
@@ -1907,6 +2780,7 @@ export function createStudioController({
                 </div>
                 <div class="cue-row">
                   <button id="btnDropMarker" class="sec-on">◆ 지금 기점 마킹 (M)</button>
+                  <button id="btnCamCueMarkMoment" class="moment-mark-btn">✨ PTZ 모먼트 저장</button>
                   <select id="punchTransSel" title="전환 방식">
                     <option value="cut" ${punchTransition === 'cut' ? 'selected' : ''}>컷 (Cut)</option>
                     <option value="mix" ${punchTransition === 'mix' ? 'selected' : ''}>디졸브 (Mix)</option>
@@ -2116,7 +2990,7 @@ export function createStudioController({
 
     dockEl.querySelectorAll('[data-camtile]').forEach((tile) => {
       tile.addEventListener('click', () => {
-        selectCamera(tile.dataset.camtile, { setPgm: true });
+        selectCamera(tile.dataset.camtile, { setPgm: !studioState.ptzControl.pvwSplit });
       });
     });
 
@@ -2136,6 +3010,7 @@ export function createStudioController({
           renderDock();
         });
         document.getElementById('btnDropMarker').addEventListener('click', () => dropMusicMarker());
+        document.getElementById('btnCamCueMarkMoment').addEventListener('click', () => markMoment());
         document.getElementById('punchTransSel').addEventListener('change', (e) => { punchTransition = e.target.value; });
         document.getElementById('punchShotSel').addEventListener('change', (e) => { punchShotId = e.target.value; });
         dockEl.querySelectorAll('[data-punchcam]').forEach((btn) => {
@@ -2331,11 +3206,113 @@ export function createStudioController({
       return;
     }
 
-    document.getElementById('btnTakePgm').addEventListener('click', () => {
-      studioState.pgmCam = cam.id;
+    // ---------- PTZ · PS 조이스틱 데크 이벤트 바인딩 ----------
+    dockEl.querySelectorAll('[data-runmode]').forEach((btn) => {
+      btn.addEventListener('click', () => setRunMode(btn.dataset.runmode));
+    });
+    document.getElementById('chkPvwSplit').addEventListener('change', (e) => setPvwSplit(e.target.checked));
+    dockEl.querySelectorAll('[data-gpspeed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioState.ptzControl.gamepad.speedPreset = btn.dataset.gpspeed;
+        saveStudioState();
+        dockEl.querySelectorAll('[data-gpspeed]').forEach((b) => {
+          b.classList.toggle('sec-on', b.dataset.gpspeed === studioState.ptzControl.gamepad.speedPreset);
+        });
+        setMomentToast(`스틱 감도: ${SPEED_PRESETS[studioState.ptzControl.gamepad.speedPreset]?.label || ''}`);
+      });
+    });
+    document.getElementById('chkGpInvertY').addEventListener('change', (e) => {
+      studioState.ptzControl.gamepad.invertY = e.target.checked;
       saveStudioState();
-      syncEngines();
-      renderDock();
+    });
+    document.getElementById('btnResetCamPose').addEventListener('click', () => resetActiveCameraPose());
+    document.getElementById('btnPgmCut').addEventListener('click', () => takeActiveToPgm('cut'));
+    document.getElementById('btnPgmMix').addEventListener('click', () => takeActiveToPgm('mix'));
+    document.getElementById('btnMarkMoment').addEventListener('click', () => markMoment());
+    document.getElementById('btnMotionRec').addEventListener('click', () => toggleMotionTakeRecording());
+    document.getElementById('selGlideSec').addEventListener('change', (e) => {
+      studioState.ptzControl.glideSec = Number(e.target.value) || 0;
+      saveStudioState();
+    });
+    document.getElementById('btnPrevMoment').addEventListener('click', () => jumpToMoment(-1));
+    document.getElementById('btnNextMoment').addEventListener('click', () => jumpToMoment(1));
+    document.getElementById('btnOverwriteMoment').addEventListener('click', () => overwriteActiveMomentPose());
+    document.getElementById('btnResumeAuto').addEventListener('click', () => {
+      manualOverrideCamId = null;
+      syncOverrideBannerDom();
+      evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+      setMomentToast('리허설 오토 추적으로 복귀했습니다.');
+    });
+
+    // 스프링 복귀형 가상 L스틱
+    const vStickPad = document.getElementById('vStickPad');
+    const vStickKnob = document.getElementById('vStickKnob');
+    const updateVirtualStickFromPointer = (ev) => {
+      const r = vStickPad.getBoundingClientRect();
+      const rawX = clamp(((ev.clientX - r.left) / Math.max(1, r.width)) * 2 - 1, -1, 1);
+      const rawY = clamp(((ev.clientY - r.top) / Math.max(1, r.height)) * 2 - 1, -1, 1);
+      const mag = Math.hypot(rawX, rawY);
+      const nx = mag > 1 ? rawX / mag : rawX;
+      const ny = mag > 1 ? rawY / mag : rawY;
+      virtualStick.lx = nx;
+      virtualStick.ly = ny;
+      if (vStickKnob) {
+        vStickKnob.style.left = `${50 + nx * 38}%`;
+        vStickKnob.style.top = `${50 + ny * 38}%`;
+      }
+    };
+    const releaseVirtualStick = () => {
+      if (!virtualStick.draggingStick) return;
+      virtualStick.draggingStick = false;
+      virtualStick.lx = 0;
+      virtualStick.ly = 0;
+      if (vStickKnob) {
+        vStickKnob.style.left = '50%';
+        vStickKnob.style.top = '50%';
+      }
+    };
+    vStickPad.addEventListener('pointerdown', (ev) => {
+      virtualStick.draggingStick = true;
+      vStickPad.setPointerCapture(ev.pointerId);
+      updateVirtualStickFromPointer(ev);
+    });
+    vStickPad.addEventListener('pointermove', (ev) => {
+      if (virtualStick.draggingStick) updateVirtualStickFromPointer(ev);
+    });
+    vStickPad.addEventListener('pointerup', releaseVirtualStick);
+    vStickPad.addEventListener('pointercancel', releaseVirtualStick);
+
+    // 스프링 복귀형 가상 줌 레버
+    const vZoomPad = document.getElementById('vZoomPad');
+    const vZoomKnob = document.getElementById('vZoomKnob');
+    const updateVirtualZoomFromPointer = (ev) => {
+      const r = vZoomPad.getBoundingClientRect();
+      const ratio = clamp((ev.clientY - r.top) / Math.max(1, r.height), 0, 1);
+      // 위쪽(ratio=0) -> +1 (줌인 R2), 아래쪽(ratio=1) -> -1 (줌아웃 L2)
+      virtualStick.zoom = clamp(1 - ratio * 2, -1, 1);
+      if (vZoomKnob) {
+        vZoomKnob.style.top = `${clamp(ratio * 100, 10, 90)}%`;
+      }
+    };
+    const releaseVirtualZoom = () => {
+      if (!virtualStick.draggingZoom) return;
+      virtualStick.draggingZoom = false;
+      virtualStick.zoom = 0;
+      if (vZoomKnob) vZoomKnob.style.top = '50%';
+    };
+    vZoomPad.addEventListener('pointerdown', (ev) => {
+      virtualStick.draggingZoom = true;
+      vZoomPad.setPointerCapture(ev.pointerId);
+      updateVirtualZoomFromPointer(ev);
+    });
+    vZoomPad.addEventListener('pointermove', (ev) => {
+      if (virtualStick.draggingZoom) updateVirtualZoomFromPointer(ev);
+    });
+    vZoomPad.addEventListener('pointerup', releaseVirtualZoom);
+    vZoomPad.addEventListener('pointercancel', releaseVirtualZoom);
+
+    document.getElementById('btnTakePgm').addEventListener('click', () => {
+      takeActiveToPgm('cut');
     });
 
     const bindDockRange = (id, valId, fmt, fn) => {
@@ -2353,9 +3330,19 @@ export function createStudioController({
       });
     };
 
-    bindDockRange('camPan', 'camPanVal', (v) => `${Math.round(v)}°`, (v) => { cam.panDeg = v; });
-    bindDockRange('camTilt', 'camTiltVal', (v) => `${v.toFixed(1)}°`, (v) => { cam.tiltDeg = v; });
+    const markOverrideFromUi = () => {
+      if (studioState.ptzControl.runMode === 'rehearsal' && studioState.cueSheet.autoFollowCam) {
+        if (manualOverrideCamId !== cam.id) {
+          manualOverrideCamId = cam.id;
+          syncOverrideBannerDom();
+        }
+      }
+    };
+
+    bindDockRange('camPan', 'camPanVal', (v) => `${Math.round(v)}°`, (v) => { markOverrideFromUi(); cam.panDeg = v; });
+    bindDockRange('camTilt', 'camTiltVal', (v) => `${v.toFixed(1)}°`, (v) => { markOverrideFromUi(); cam.tiltDeg = v; });
     bindDockRange('camFocal', 'camFocalVal', (v) => `${Math.round(v)}mm`, (v) => {
+      markOverrideFromUi();
       cam.focalMm35 = v;
       const footZoom = dockEl.querySelector(`[data-camtile="${cam.id}"] .cam-tile-foot span:last-child`);
       if (footZoom) footZoom.textContent = `${Math.round(v)}mm`;
@@ -2425,6 +3412,7 @@ export function createStudioController({
     // 2D PTZ 조이스틱 패드 드래그
     const pad = document.getElementById('ptzPad');
     const applyPadPointer = (ev) => {
+      markOverrideFromUi();
       const r = pad.getBoundingClientRect();
       const nx = clamp((ev.clientX - r.left) / r.width, 0, 1);
       const ny = clamp((ev.clientY - r.top) / r.height, 0, 1);
@@ -2485,8 +3473,14 @@ export function createStudioController({
     saveStudioState();
     syncEngines();
     if (studioState.monitorOpen) {
-      if (isCueTab()) syncDockCamClassesLite();
-      else renderDock();
+      if (dockTab === 'ptz') {
+        syncDockCamClassesLite();
+        updatePadKnob();
+      } else if (isCueTab()) {
+        syncDockCamClassesLite();
+      } else {
+        renderDock();
+      }
     }
   }
 
@@ -2513,8 +3507,37 @@ export function createStudioController({
       const dur = getCueDurationSec();
       if (virtualTimeSec >= dur) {
         virtualTimeSec = dur;
+        if (motionRec.active) stopAndSaveMotionTake();
         pausePlayback();
       }
+    }
+
+    if (isStudio()) {
+      const axes = readCombinedManualAxes();
+      applyManualPtzAxes(axes, dt);
+
+      if (motionRec.active && playing) {
+        const curT = getCurrentTimeSec();
+        const relT = Math.max(0, curT - motionRec.startSec);
+        if (relT >= 20.0) {
+          stopAndSaveMotionTake();
+        } else if (relT - motionRec.lastSampleSec >= 0.065) {
+          const recCam = studioState.cameras.find((c) => c.id === motionRec.camId) || activeCamCfg();
+          if (recCam) {
+            motionRec.samples.push({
+              dt: relT,
+              panDeg: recCam.panDeg,
+              tiltDeg: recCam.tiltDeg,
+              focalMm35: recCam.focalMm35,
+              fStop: recCam.fStop,
+            });
+            motionRec.lastSampleSec = relT;
+          }
+        }
+      }
+    }
+
+    if (playing) {
       const curT = getCurrentTimeSec();
       evaluateCueTimelines(curT);
       if (studioState.monitorOpen) {
@@ -2534,6 +3557,11 @@ export function createStudioController({
       const nextInfo = findNextCue(camCues, tNow);
       const cueHud = {
         recording,
+        motionRecording: motionRec.active,
+        pvwSplit: studioState.ptzControl.pvwSplit,
+        runMode: studioState.ptzControl.runMode,
+        overrideActive: studioState.ptzControl.runMode === 'rehearsal' && Boolean(manualOverrideCamId),
+        poseMode: livePoseMode,
         activeLabel: activeCamCue ? activeCamCue.label : '',
         nextCamLabel: nextInfo ? nextInfo.cue.camId.toUpperCase() : '',
         countdownSec: nextInfo ? nextInfo.inSec : Infinity,
@@ -2649,6 +3677,18 @@ export function createStudioController({
     autoAssignMarkerLighting,
     recordCameraCue,
     recordLightingCue,
+    setRunMode,
+    setPvwSplit,
+    takeActiveToPgm,
+    markMoment,
+    overwriteActiveMomentPose,
+    toggleMotionTakeRecording,
+    jumpToMoment,
+    resetActiveCameraPose,
+    setKeyboardPtz,
+    get manualOverrideCamId() { return manualOverrideCamId; },
+    get motionRecording() { return motionRec.active; },
+    get gamepadConnected() { return gamepadInfo.connected; },
     setDockTab: (tab) => {
       dockTab = tab === 'light_cue' ? 'light_cue' : (tab === 'cam_cue' || tab === 'cue') ? 'cam_cue' : 'ptz';
       if (studioState.monitorOpen) renderDock();
@@ -2662,7 +3702,7 @@ export function createStudioController({
     selectStudioObject,
     moveStudioObjectDelta,
     finishStudioDrag,
-    exportJson: () => JSON.stringify(studioState),
+    exportJson: () => JSON.stringify(cleanStudioState(studioState)),
     importJson: (jsonStr) => {
       const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
       studioState = mergeStudioState(parsed);

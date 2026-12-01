@@ -100,13 +100,15 @@ python -m http.server 8765
 - **추가 모듈 (`studio/`)**:
   - `studio/optics.js` — 센서 프리셋, 화각·배율·피사계 심도(DoF)·프레이밍 설명, Kelvin→RGB, WB 색편향, 조도·역광 영향도 계산, PTZ 모듈레이션 커브 (`npm test`에 포함)
   - `studio/lighting-engine.js` — 무대 트러스 3열, 조명 기구 최대 8대(Spot/Wash/Back/Cyc), 볼류메트릭 빔 콘, 2D 조도 히트맵, 조명 씬 프리셋 5종
-  - `studio/camera-rig.js` — PTZ 3채널(`CAM 1~3`), 3D 화각 프러스텀/커버리지, 조이스틱/슬라이더/샷 프리셋/설치 위치 프리셋, 뷰 모듈레이팅
-  - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 디졸브(`mix`) 전환, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학/큐 HUD)
-  - `studio/cue-sheet.js` — 타임코드 파싱, 음악 기점 마커·자동 카메라/조명 배치, 독립 카메라 큐시트 / 조명 큐시트 CSV·JSON 가져오기·내보내기, 파형 피크 추출, 내장 48초 리허설 데모 원음 WAV 생성기
-  - `studio/studio-ui.js`, `studio/studio.css` — 풀-블리드 3D 무대 위 보더리스 반투명 글래스 패널(좌측 접기 지원, 우측 상단 모니터 고정·하단 독립 스크롤, `PTZ · 화각` / `카메라 큐` / `조명 큐` 3탭), 음악 기점 마킹(`M`)·원클릭 `[1][2][3]` 카메라 배정·빠른 펀치인 기록, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
-- **큐시트 작업 흐름**:
-  - **음악 기점 마킹 (`M` / `+ 기점`)**: 원음을 들으며 전환 기점을 찍고 기점별 `[1] [2] [3]` 원클릭 지정 또는 `자동 배치`로 카메라 큐를 한 번에 생성(기점 스냅 지원)
-  - **독립 실행**: `카메라 큐`와 `조명 큐`가 각각 별도 CSV/리스트 및 자동 추적 토글로 동작 (`Space` 재생/일시정지, `M` 기점 마킹, `1/2/3` 스위칭 및 `REC` 라이브 기록)
+  - `studio/camera-rig.js` — PTZ 3채널(`CAM 1~3`), 3D 화각 프러스텀/커버리지, 조이스틱/슬라이더/샷 프리셋/설치 위치 프리셋, 뷰 모듈레이팅, 실시간 추적 감쇠 제어
+  - `studio/gamepad-ptz.js` — Web Gamepad API(PS5 DualSense / PS4 DualShock 4) 데드존·지수 응답 커브, 줌 연동 감속, L2/R2 가변 줌, 버튼 상승 엣지 액션 매퍼
+  - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 디졸브(`mix`) 전환, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·PVW/OVERRIDE/AUTO HUD)
+  - `studio/cue-sheet.js` — 타임코드 파싱, 음악 기점 마커·자동 카메라/조명 배치, 포즈 스냅샷·Glide 이동·모션 테이크 키프레임 평가, 독립 카메라/조명 큐시트 CSV·JSON 입출력, 파형 피크 추출, 내장 48초 리허설 데모 원음 WAV 생성기
+  - `studio/studio-ui.js`, `studio/studio.css` — 풀-블리드 3D 무대 위 보더리스 반투명 글래스 패널(좌측 접기, 우측 상단 모니터 고정·하단 독립 스크롤, `PTZ · 화각` / `카메라 큐` / `조명 큐` 3탭), PS 조이스틱·가상 듀얼스틱·키보드 PTZ, 탐색→리허설(Override)→오토 쇼런 모드, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
+- **큐시트 & 조이스틱 리허설 흐름**:
+  - **탐색 · 모먼트 마킹 (`△` / `K` / `✨ 모먼트 마킹`)**: 원음을 들으며 PS 조이스틱(`L스틱`·`L2/R2`) 또는 화면 가상 듀얼스틱/방향키로 구도를 잡고 `△`를 눌러 정확한 Pan/Tilt/Zoom 포즈와 Glide 시간을 마킹(`□`로 조이스틱 이동 궤적 자체를 모션 테이크로 녹화 가능)
+  - **PVW/PGM 분리 & 리허설 개입**: 토글 1개로 대기(PVW) 카메라를 미리 맞춘 뒤 `×` CUT / `○` MIX 송출, 리허설 중 스틱을 밀면 즉시 `OVERRIDE` 수동 개입 후 `[현재 모먼트 덮어쓰기]` 지원
+  - **오토 쇼런 & 독립 실행**: `오토 쇼런` 모드에서 스틱 오입력을 차단하고 카메라/포즈/Glide/모션/조명을 자동 완주 (`Space` 재생/일시정지, `M` 기점 마킹, `1/2/3` 카메라 선택)
 - **설계/의도 문서**: [docs/intent/studio-lighting-ptz.md](docs/intent/studio-lighting-ptz.md), [docs/architecture-roadmap.md](docs/architecture-roadmap.md)
 
 ## 배포된 GitHub Pages 웹앱 (`bang1lee/stage-preview`)

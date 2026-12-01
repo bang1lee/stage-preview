@@ -92,26 +92,31 @@ function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgK
   const compact = w < 340;
   ctx.fillStyle = '#f3f5f8';
   ctx.textAlign = 'left';
-  const statusTag = isPgm ? 'PGM' : isSelected ? 'SEL' : 'STBY';
+  const statusTag = isPgm ? 'PGM' : (cueHud?.pvwSplit && isSelected ? 'PVW' : isSelected ? 'SEL' : 'STBY');
   const titleTxt = compact
     ? `${camCfg.label} · ${statusTag}`
     : `${camCfg.label} · ${camCfg.name} [${statusTag}]`;
   ctx.fillText(titleTxt, barH * 1.05, barH / 2 + 0.5);
 
   let rightCursor = w - 8;
+  const drawHudPill = (txt, bg, fg = '#ffffff') => {
+    ctx.font = `800 ${Math.max(9, Math.round(fontSize * 0.88))}px "Noto Sans KR", ui-sans-serif, sans-serif`;
+    const tw = ctx.measureText(txt).width + 11;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(rightCursor - tw, barH * 0.16, tw, barH * 0.68, 4);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.fillText(txt, rightCursor - tw / 2, barH / 2 + 0.5);
+    rightCursor -= tw + 5;
+  };
+
   if (isMainPgm && cueHud) {
-    if (cueHud.recording) {
-      ctx.font = `800 ${Math.max(9, Math.round(fontSize * 0.92))}px "Noto Sans KR", ui-sans-serif, sans-serif`;
-      const txt = '● REC';
-      const tw = ctx.measureText(txt).width + 12;
-      ctx.fillStyle = 'rgba(229, 72, 77, 0.92)';
-      ctx.beginPath();
-      ctx.roundRect(rightCursor - tw, barH * 0.16, tw, barH * 0.68, 4);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.fillText(txt, rightCursor - tw / 2, barH / 2 + 0.5);
-      rightCursor -= tw + 6;
+    if (cueHud.motionRecording) {
+      drawHudPill('● MOTION REC', 'rgba(229, 72, 77, 0.94)', '#ffffff');
+    } else if (cueHud.recording) {
+      drawHudPill('● REC', 'rgba(229, 72, 77, 0.92)', '#ffffff');
     } else if (cueHud.nextCamLabel && Number.isFinite(cueHud.countdownSec) && cueHud.countdownSec <= 4.0) {
       ctx.font = `700 ${Math.max(9, Math.round(fontSize * 0.88))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       const txt = `NEXT ${cueHud.nextCamLabel} · ${cueHud.countdownSec.toFixed(1)}s`;
@@ -124,6 +129,19 @@ function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgK
       ctx.textAlign = 'center';
       ctx.fillText(txt, rightCursor - tw / 2, barH / 2 + 0.5);
       rightCursor -= tw + 6;
+    }
+
+    if (cueHud.overrideActive) {
+      drawHudPill('OVERRIDE', 'rgba(245, 158, 11, 0.92)', '#131519');
+    } else if (cueHud.runMode === 'auto') {
+      const autoLabel = cueHud.poseMode === 'glide'
+        ? 'AUTO · GLIDE'
+        : cueHud.poseMode === 'motion'
+        ? 'AUTO · TAKE'
+        : 'AUTO';
+      drawHudPill(autoLabel, 'rgba(16, 185, 129, 0.9)', '#071a13');
+    } else if (cueHud.runMode === 'rehearsal') {
+      drawHudPill('REHEARSAL', 'rgba(56, 189, 248, 0.88)', '#081826');
     }
   }
 

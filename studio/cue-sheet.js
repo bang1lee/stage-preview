@@ -1,6 +1,116 @@
 // 순수 오디오 큐시트 파서 · 타임라인 계산 · 데모 원음 WAV 생성기 (Three.js/DOM 무의존)
+import { clamp } from './optics.js';
 
 export const DEMO_TRACK_DURATION_SEC = 48;
+
+function round1(v) {
+  return Math.round(v * 10) / 10;
+}
+
+function round2(v) {
+  return Math.round(v * 100) / 100;
+}
+
+export function normalizePose(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pan = Number(raw.panDeg);
+  const tilt = Number(raw.tiltDeg);
+  const focal = Number(raw.focalMm35);
+  if (!Number.isFinite(pan) || !Number.isFinite(tilt) || !Number.isFinite(focal)) {
+    return null;
+  }
+  const out = {
+    panDeg: round1(clamp(pan, -165, 165)),
+    tiltDeg: round1(clamp(tilt, -45, 45)),
+    focalMm35: round1(clamp(focal, 16, 220)),
+  };
+  const fStop = Number(raw.fStop);
+  if (Number.isFinite(fStop) && fStop > 0) {
+    out.fStop = round1(clamp(fStop, 1.4, 16));
+  }
+  return out;
+}
+
+export function normalizeMotionKeyframes(rawList) {
+  if (!Array.isArray(rawList) || rawList.length < 2) return null;
+  const cleaned = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const dt = Number(item.dt);
+    const pose = normalizePose(item);
+    if (!Number.isFinite(dt) || dt < 0 || !pose) continue;
+    cleaned.push({ dt: round2(dt), ...pose });
+  }
+  if (cleaned.length < 2) return null;
+  cleaned.sort((a, b) => a.dt - b.dt);
+  return cleaned.slice(0, 240);
+}
+
+export function compressMotionSamples(
+  samples = [],
+  { minDt = 0.08, maxGapSec = 0.45, panEps = 0.25, tiltEps = 0.15, focalEps = 0.4 } = {},
+) {
+  if (!Array.isArray(samples) || samples.length < 2) return null;
+  const valid = [];
+  for (const item of samples) {
+    if (!item || typeof item !== 'object') continue;
+    const dt = Number(item.dt);
+    const pose = normalizePose(item);
+    if (!Number.isFinite(dt) || dt < 0 || !pose) continue;
+    valid.push({ dt: round2(dt), ...pose });
+  }
+  if (valid.length < 2) return null;
+  valid.sort((a, b) => a.dt - b.dt);
+
+  const out = [valid[0]];
+  let last = valid[0];
+  for (let i = 1; i < valid.length - 1; i++) {
+    const s = valid[i];
+    const dTime = s.dt - last.dt;
+    if (dTime < minDt) continue;
+    const changed =
+      Math.abs(s.panDeg - last.panDeg) >= panEps
+      || Math.abs(s.tiltDeg - last.tiltDeg) >= tiltEps
+      || Math.abs(s.focalMm35 - last.focalMm35) >= focalEps
+      || dTime >= maxGapSec;
+    if (changed) {
+      out.push(s);
+      last = s;
+    }
+  }
+  const tail = valid[valid.length - 1];
+  if (out[out.length - 1] !== tail) out.push(tail);
+  if (out.length > 240) {
+    const step = (out.length - 1) / 239;
+    const capped = [];
+    for (let k = 0; k < 239; k++) capped.push(out[Math.round(k * step)]);
+    capped.push(out[out.length - 1]);
+    return normalizeMotionKeyframes(capped);
+  }
+  return normalizeMotionKeyframes(out);
+}
+
+function parsePoseToken(tok) {
+  const s = String(tok || '').trim();
+  if (!s || !/pan\s*:/i.test(s) || !/mm\s*:/i.test(s)) return null;
+  const mPan = s.match(/pan\s*:\s*([+-]?\d+(?:\.\d+)?)/i);
+  const mTilt = s.match(/tilt\s*:\s*([+-]?\d+(?:\.\d+)?)/i);
+  const mMm = s.match(/mm\s*:\s*(\d+(?:\.\d+)?)/i);
+  const mF = s.match(/f\s*:\s*(\d+(?:\.\d+)?)/i);
+  if (!mPan || !mMm) return null;
+  return normalizePose({
+    panDeg: Number(mPan[1]),
+    tiltDeg: mTilt ? Number(mTilt[1]) : -6,
+    focalMm35: Number(mMm[1]),
+    fStop: mF ? Number(mF[1]) : undefined,
+  });
+}
+
+function serializePoseToken(pose) {
+  const p = normalizePose(pose);
+  if (!p) return '';
+  return `pan:${p.panDeg};tilt:${p.tiltDeg};mm:${p.focalMm35}${p.fStop ? `;f:${p.fStop}` : ''}`;
+}
 
 const CAM_ALIASES = new Map([
   ['1', 'cam1'], ['cam1', 'cam1'], ['cam 1', 'cam1'], ['c1', 'cam1'], ['메인', 'cam1'], ['정면', 'cam1'], ['와이드', 'cam1'],
@@ -184,7 +294,11 @@ export function normalizeCameraCue(raw, idx = 0) {
   const markerId = raw?.markerId ? String(raw.markerId).slice(0, 64) : null;
   const note = String(raw?.note || '').trim().slice(0, 80);
   const id = String(raw?.id || `camcue_${idx + 1}_${Math.round(timeSec * 100)}`);
-  return { id, timeSec, camId, shotId, transition, label, markerId, note };
+  const pose = normalizePose(raw?.pose);
+  const rawMove = Number(raw?.moveSec);
+  const moveSec = Number.isFinite(rawMove) && rawMove > 0 ? round1(clamp(rawMove, 0, 12)) : 0;
+  const motionKeyframes = normalizeMotionKeyframes(raw?.motionKeyframes);
+  return { id, timeSec, camId, shotId, transition, label, markerId, note, pose, moveSec, motionKeyframes };
 }
 
 export function sortCameraCues(cues = []) {
@@ -642,11 +756,25 @@ export function parseCameraCueText(rawText) {
     let shotId = '';
     let ignoredLighting = '';
     let transition = 'cut';
+    let pose = null;
+    let moveSec = 0;
     const freeTexts = [];
 
     for (let i = 1; i < cols.length; i++) {
       const tok = cols[i];
       if (!tok) continue;
+      if (!pose) {
+        const parsedPose = parsePoseToken(tok);
+        if (parsedPose) { pose = parsedPose; continue; }
+      }
+      if (!moveSec && /^\d+(?:\.\d+)?s$/i.test(tok)) {
+        moveSec = clamp(Number(tok.slice(0, -1)) || 0, 0, 12);
+        continue;
+      }
+      if (!moveSec && i >= 6 && /^\d+(?:\.\d+)?$/.test(tok)) {
+        moveSec = clamp(Number(tok) || 0, 0, 12);
+        continue;
+      }
       if (!camId) {
         const c = resolveCamId(tok);
         if (c) { camId = c; continue; }
@@ -671,6 +799,8 @@ export function parseCameraCueText(rawText) {
       transition,
       label: freeTexts[0] || '',
       note: freeTexts.slice(1).join(' · '),
+      pose,
+      moveSec,
     }, cues.length));
   }
 
@@ -678,7 +808,7 @@ export function parseCameraCueText(rawText) {
 }
 
 export function exportCameraCueCsv(cameraCues = []) {
-  const header = 'time,cam,shot,transition,label,note';
+  const header = 'time,cam,shot,transition,label,note,moveSec,pose';
   const rows = sortCameraCues(cameraCues).map((c) => [
     formatTimecode(c.timeSec, { showTenths: true }),
     c.camId,
@@ -686,6 +816,8 @@ export function exportCameraCueCsv(cameraCues = []) {
     c.transition || 'cut',
     c.label || '',
     c.note || '',
+    c.moveSec > 0 ? String(c.moveSec) : '',
+    serializePoseToken(c.pose),
   ].map(csvCell).join(','));
   return [header, ...rows].join('\n');
 }
@@ -805,6 +937,125 @@ export function findNextCue(sortedCues = [], currentSec = 0) {
     if (cue.timeSec > t) {
       return { cue, inSec: Math.max(0, cue.timeSec - (Number(currentSec) || 0)) };
     }
+  }
+  return null;
+}
+
+export function getCueStartPose(cue) {
+  if (!cue) return null;
+  if (Array.isArray(cue.motionKeyframes) && cue.motionKeyframes.length >= 2) {
+    return normalizePose(cue.motionKeyframes[0]);
+  }
+  return normalizePose(cue.pose);
+}
+
+export function getCueEndPose(cue) {
+  if (!cue) return null;
+  if (Array.isArray(cue.motionKeyframes) && cue.motionKeyframes.length >= 2) {
+    return normalizePose(cue.motionKeyframes[cue.motionKeyframes.length - 1]);
+  }
+  return normalizePose(cue.pose);
+}
+
+function lerpPose(a, b, u) {
+  const t = clamp(Number(u) || 0, 0, 1);
+  const out = {
+    panDeg: a.panDeg + (b.panDeg - a.panDeg) * t,
+    tiltDeg: a.tiltDeg + (b.tiltDeg - a.tiltDeg) * t,
+    focalMm35: a.focalMm35 + (b.focalMm35 - a.focalMm35) * t,
+  };
+  if (Number.isFinite(a.fStop) && Number.isFinite(b.fStop)) {
+    out.fStop = a.fStop + (b.fStop - a.fStop) * t;
+  } else if (Number.isFinite(b.fStop)) {
+    out.fStop = b.fStop;
+  } else if (Number.isFinite(a.fStop)) {
+    out.fStop = a.fStop;
+  }
+  return out;
+}
+
+export function evaluateCameraPoseAtTime(
+  cameraCues = [],
+  camId,
+  timeSec = 0,
+  { pgmCamId = null, prePositionWindowSec = 3.0, fallbackPose = null } = {},
+) {
+  if (!Array.isArray(cameraCues) || !cameraCues.length) return null;
+  let needNormalize = false;
+  for (let i = 0; i < cameraCues.length; i++) {
+    const c = cameraCues[i];
+    if (!c || !('pose' in c) || (i > 0 && cameraCues[i - 1].timeSec > c.timeSec)) {
+      needNormalize = true;
+      break;
+    }
+  }
+  const source = needNormalize ? sortCameraCues(cameraCues) : cameraCues;
+  const camList = source.filter((c) => c.camId === camId);
+  if (!camList.length) return null;
+
+  const t = Math.max(0, Number(timeSec) || 0);
+  const active = findActiveCue(camList, t);
+  const nextForCam = findNextCue(camList, t);
+  const nextStartPose = nextForCam ? getCueStartPose(nextForCam.cue) : null;
+
+  if (active) {
+    const activeIdx = camList.findIndex((c) => c.id === active.id);
+    const prevPose = (activeIdx > 0 ? getCueEndPose(camList[activeIdx - 1]) : null)
+      || normalizePose(fallbackPose)
+      || active.pose;
+
+    if (Array.isArray(active.motionKeyframes) && active.motionKeyframes.length >= 2) {
+      const kfs = active.motionKeyframes;
+      const relT = Math.max(0, t - active.timeSec);
+      const totalDt = kfs[kfs.length - 1].dt;
+      if (relT <= totalDt) {
+        if (relT <= kfs[0].dt) {
+          return { pose: normalizePose(kfs[0]), mode: 'motion', cueId: active.id, progress: 0 };
+        }
+        for (let i = 0; i < kfs.length - 1; i++) {
+          const k0 = kfs[i];
+          const k1 = kfs[i + 1];
+          if (relT <= k1.dt + 1e-6) {
+            const span = Math.max(0.0001, k1.dt - k0.dt);
+            const u = clamp((relT - k0.dt) / span, 0, 1);
+            return {
+              pose: lerpPose(k0, k1, u),
+              mode: 'motion',
+              cueId: active.id,
+              progress: totalDt > 0 ? clamp(relT / totalDt, 0, 1) : 1,
+            };
+          }
+        }
+      }
+      if (camId !== pgmCamId && nextForCam && nextStartPose && nextForCam.inSec <= prePositionWindowSec) {
+        return { pose: nextStartPose, mode: 'preposition', cueId: nextForCam.cue.id, progress: 0 };
+      }
+      return { pose: normalizePose(kfs[kfs.length - 1]), mode: 'motion_hold', cueId: active.id, progress: 1 };
+    }
+
+    if (active.pose) {
+      if (active.moveSec > 0 && prevPose) {
+        const u = clamp((t - active.timeSec) / active.moveSec, 0, 1);
+        if (u < 1) {
+          const s = u * u * (3 - 2 * u);
+          return { pose: lerpPose(prevPose, active.pose, s), mode: 'glide', cueId: active.id, progress: u };
+        }
+      }
+      if (camId !== pgmCamId && nextForCam && nextStartPose && nextForCam.inSec <= prePositionWindowSec) {
+        return { pose: nextStartPose, mode: 'preposition', cueId: nextForCam.cue.id, progress: 0 };
+      }
+      return { pose: normalizePose(active.pose), mode: 'pose', cueId: active.id, progress: 1 };
+    }
+
+    if (camId !== pgmCamId && nextForCam && nextStartPose && nextForCam.inSec <= prePositionWindowSec) {
+      return { pose: nextStartPose, mode: 'preposition', cueId: nextForCam.cue.id, progress: 0 };
+    }
+    return null;
+  }
+
+  // Case B: 아직 해당 카메라 첫 큐 이전 -> 대기 카메라라면 첫 구도로 선행 포지셔닝
+  if (nextForCam && camId !== pgmCamId && nextStartPose) {
+    return { pose: nextStartPose, mode: 'preposition', cueId: nextForCam.cue.id, progress: 0 };
   }
   return null;
 }

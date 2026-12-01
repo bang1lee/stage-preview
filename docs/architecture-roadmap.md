@@ -13,10 +13,11 @@
 | `core.js` (보존) | 무대 치수(`CFG`), 그리드/배치 규칙, 자동 배치·가려짐(`visibility`) | 없음 (순수 JS) |
 | `studio/optics.js` | 센서 프리셋, 초점거리→화각/배율, DoF(과초점·근/원거리), 샷 분류 및 한국어 설명, Kelvin→RGB, WB 색편향, 2D/인물별 조도·역광 영향도 계산, PTZ 모듈레이션 커브 | 없음 (순수 JS, Node 테스트 가능) |
 | `studio/lighting-engine.js` | 트러스 바, 최대 8개 조명 기구(Spot/Wash/Back/Cyc), 커스텀 GLSL 볼류메트릭 빔 콘, 스마트 섀도우 버짓(최대 3개), 조도 히트맵 오버레이, 씬 프리셋 | `three`, `studio/optics.js` |
-| `studio/camera-rig.js` | PTZ 3채널(`cam1`, `cam2`, `cam3`) 3D 바디, 화각 프러스텀 & 바닥 커버리지, 부드러운 PTZ 댐핑, 원클릭 샷 프리셋, 뷰 모듈레이팅 루프 | `three`, `studio/optics.js` |
-| `studio/multiview-renderer.js` | 단일 `WebGLRenderer` Scissor/Viewport 재사용 멀티뷰 캡처(PGM + CAM 1~3), 디졸브(`mix`) 전환, 에디터 헬퍼 자동 숨김/복구, 2D 벡터 프레이밍 가이드 & 큐 HUD | `studio/optics.js` |
-| `studio/cue-sheet.js` | 타임코드 파싱/포맷, 음악 기점 마커(`markers`), 독립 카메라 큐(`cameraCues`)·조명 큐(`lightingCues`) 파서·내보내기, 기점 기반 카메라/조명 자동 배치, 파형 피크 추출, 48초 리허설 데모 원음 WAV 생성 | 없음 (순수 JS, Node 테스트 가능) |
-| `studio/studio-ui.js` | 우측 멀티뷰 모니터 도크(`PTZ · 화각` / `카메라 큐` / `조명 큐` 3탭, 상단 모니터 고정, `<audio>`+3레이어 파형+기점 마킹+빠른 펀치인/REC), 좌측 미니 조명 설계 패널, 역할 권한 분리, JSON/URL 프리셋 저장 | `studio/*` |
+| `studio/camera-rig.js` | PTZ 3채널(`cam1`, `cam2`, `cam3`) 3D 바디, 화각 프러스텀 & 바닥 커버리지, 부드러운 PTZ 댐핑(`_trackTight`), 원클릭 샷 프리셋, 뷰 모듈레이팅 루프 | `three`, `studio/optics.js` |
+| `studio/gamepad-ptz.js` | Web Gamepad API(PS5 DualSense / PS4 DualShock 4) 데드존·지수 응답 커브, 줌 연동 감속, L2/R2 가변 줌, 버튼 엣지 액션 매퍼 | `studio/optics.js` |
+| `studio/multiview-renderer.js` | 단일 `WebGLRenderer` Scissor/Viewport 재사용 멀티뷰 캡처(PGM + CAM 1~3), 디졸브(`mix`) 전환, 에디터 헬퍼 자동 숨김/복구, 2D 벡터 프레이밍 가이드 & PVW/OVERRIDE/AUTO HUD | `studio/optics.js` |
+| `studio/cue-sheet.js` | 타임코드 파싱/포맷, 음악 기점 마커(`markers`), 포즈 스냅샷(`pose`)·Glide(`moveSec`)·모션 테이크(`motionKeyframes`) 평가, 독립 카메라·조명 큐 파서·내보내기, 파형 피크 및 48초 데모 WAV | `studio/optics.js` |
+| `studio/studio-ui.js` | 우측 멀티뷰 모니터 도크(상단 고정 모니터 + `PTZ · 화각` / `카메라 큐` / `조명 큐` 3탭, PS 패드/가상 듀얼스틱/키보드 PTZ, 탐색·리허설 Override·오토 쇼런), 좌측 조명 패널, JSON/URL 공유 | `studio/*` |
 | `studio/studio.css` | 풀-블리드 3D 무대 위 보더리스 반투명 글래스 플로팅 UI, 좌측 패널 접기(`left-collapsed`), 상단 고정 모니터 + 하단 독립 스크롤 도크 | 없음 |
 | `index.html` | 기존 합창 무대 UI/3D 씬/Apps Script 팀 흐름 + WebGL 톤매핑/안개 + `studio/*` 연결 브리지 | `core.js`, `studio/*` |
 
@@ -75,17 +76,35 @@
       "modulation": { "enabled": false, "mode": "static", "speed": 0.35, "amount": 1.0 }
     }
   ],
+  "ptzControl": {
+    "runMode": "explore",
+    "pvwSplit": false,
+    "glideSec": 2.0,
+    "gamepad": { "enabled": true, "deadzone": 0.14, "curve": 1.85, "speedPreset": "normal", "invertY": false, "zoomCompensate": true }
+  },
   "cueSheet": {
     "trackName": "리허설 데모 원음 (48초)",
     "durationSec": 48,
-    "autoFollowCam": true,
+    "autoFollowCam": false,
     "autoFollowLight": true,
     "snapToMarker": true,
     "markers": [
       { "id": "mk_demo_1", "timeSec": 0, "label": "전주 오픈" }
     ],
     "cameraCues": [
-      { "id": "cc_demo_1", "markerId": "mk_demo_1", "timeSec": 0, "camId": "cam1", "shotId": "wide", "transition": "cut", "label": "전주 · 무대 전체 오픈", "note": "" }
+      {
+        "id": "cc_demo_1",
+        "markerId": "mk_demo_1",
+        "timeSec": 0,
+        "camId": "cam1",
+        "shotId": "wide",
+        "transition": "cut",
+        "label": "전주 · 무대 전체 오픈",
+        "note": "",
+        "pose": { "panDeg": 0, "tiltDeg": -5.5, "focalMm35": 32, "fStop": 2.8 },
+        "moveSec": 2.0,
+        "motionKeyframes": null
+      }
     ],
     "lightingCues": [
       { "id": "lc_demo_1", "markerId": "mk_demo_1", "timeSec": 0, "lightingPreset": "concert_warm", "houseLevel": null, "haze": null, "label": "전주 · 따뜻한 3200K 오픈", "note": "" }

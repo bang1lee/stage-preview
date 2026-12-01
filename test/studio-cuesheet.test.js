@@ -25,6 +25,9 @@ import {
   splitLegacyCueSheet,
   createDemoTrackWavBuffer,
   extractWaveformPeaksFromPcm,
+  normalizePose,
+  compressMotionSamples,
+  evaluateCameraPoseAtTime,
 } from '../studio/cue-sheet.js';
 
 // 1. 타임코드 파싱/포맷 테스트
@@ -194,6 +197,96 @@ time, cam, shot, lighting, transition, label, note
   assert.equal(split.markers.length, 7);
   assert.equal(split.cameraCues.length, 7);
   assert.equal(split.lightingCues.length, 6); // 동일한 concert_warm(0s -> 7.5s) 연속 중복 생략됨
+}
+
+// 7. 조이스틱 포즈 스냅샷 · Glide Smoothstep · 모션 테이크 압축/재생 · 선행 대기 · CSV 왕복 검증
+{
+  const p = normalizePose({ panDeg: 18.44, tiltDeg: -5.26, focalMm35: 85.14, fStop: 2.8 });
+  assert.deepEqual(p, { panDeg: 18.4, tiltDeg: -5.3, focalMm35: 85.1, fStop: 2.8 });
+  assert.equal(normalizePose({ panDeg: 10 }), null);
+
+  // 모션 샘플 압축 (중복 제거 + 처음/끝 보존)
+  const rawSamples = [
+    { dt: 0, panDeg: 0, tiltDeg: -5, focalMm35: 35 },
+    { dt: 0.04, panDeg: 0.05, tiltDeg: -5, focalMm35: 35 },
+    { dt: 0.12, panDeg: 0.1, tiltDeg: -5, focalMm35: 35 }, // 변화 미미, maxGap 미만 -> 생략
+    { dt: 0.5, panDeg: 12.0, tiltDeg: -4.2, focalMm35: 55 }, // 큰 변화 -> 유지
+    { dt: 1.0, panDeg: 24.0, tiltDeg: -3.5, focalMm35: 80 }, // 마지막 샘플 -> 필수 유지
+  ];
+  const compressed = compressMotionSamples(rawSamples);
+  assert.equal(compressed.length, 3);
+  assert.equal(compressed[0].dt, 0);
+  assert.equal(compressed[2].dt, 1.0);
+
+  const momentCues = [
+    {
+      id: 'm_c1_start',
+      timeSec: 0,
+      camId: 'cam1',
+      label: '오프닝',
+      pose: { panDeg: 0, tiltDeg: -6, focalMm35: 32 },
+      moveSec: 0,
+    },
+    {
+      id: 'm_c2_wait',
+      timeSec: 4.0,
+      camId: 'cam2',
+      label: '피아노 대기->글라이드',
+      pose: { panDeg: 20, tiltDeg: -4, focalMm35: 80 },
+      moveSec: 2.0,
+    },
+    {
+      id: 'm_c1_glide',
+      timeSec: 10.0,
+      camId: 'cam1',
+      label: '센터 글라이드',
+      pose: { panDeg: 20, tiltDeg: -2, focalMm35: 72 },
+      moveSec: 2.0,
+    },
+    {
+      id: 'm_c3_motion',
+      timeSec: 16.0,
+      camId: 'cam3',
+      label: '솔로 모션 테이크',
+      pose: { panDeg: -20, tiltDeg: -6, focalMm35: 60 },
+      motionKeyframes: compressed,
+    },
+  ];
+
+  // Glide 중간 지점 (t=11.0 => u=0.5 => smoothstep s=0.5)
+  const glideMid = evaluateCameraPoseAtTime(momentCues, 'cam1', 11.0, { pgmCamId: 'cam1' });
+  assert.equal(glideMid?.mode, 'glide');
+  assert.ok(Math.abs(glideMid.pose.panDeg - 10) < 0.05);
+  assert.ok(Math.abs(glideMid.pose.focalMm35 - 52) < 0.1);
+
+  // Glide 완료 (t=12.5 => u=1)
+  const glideEnd = evaluateCameraPoseAtTime(momentCues, 'cam1', 12.5, { pgmCamId: 'cam1' });
+  assert.equal(glideEnd?.mode, 'pose');
+  assert.equal(glideEnd?.pose.panDeg, 20);
+
+  // 대기 카메라 선행 포지셔닝 (Case B: CAM 3 첫 등장 16.0s 전 t=10.0s, pgm=cam1)
+  const preWait = evaluateCameraPoseAtTime(momentCues, 'cam3', 10.0, { pgmCamId: 'cam1' });
+  assert.equal(preWait?.mode, 'preposition');
+  assert.equal(preWait?.pose.panDeg, 0);
+
+  // 모션 테이크 재생 (t=16.5 => dt=0.5)
+  const motMid = evaluateCameraPoseAtTime(momentCues, 'cam3', 16.5, { pgmCamId: 'cam3' });
+  assert.equal(motMid?.mode, 'motion');
+  assert.ok(Math.abs(motMid.pose.panDeg - 12.0) < 0.1);
+  assert.ok(Math.abs(motMid.pose.focalMm35 - 55) < 0.2);
+
+  // 모션 테이크 종료 후 유지 (t=18.0)
+  const motHold = evaluateCameraPoseAtTime(momentCues, 'cam3', 18.0, { pgmCamId: 'cam3' });
+  assert.equal(motHold?.mode, 'motion_hold');
+  assert.equal(motHold?.pose.panDeg, 24.0);
+
+  // 포즈·Glide 포함 CSV 왕복 검증
+  const csvWithPose = exportCameraCueCsv(momentCues);
+  const parsedPoseCsv = parseCameraCueText(csvWithPose);
+  assert.equal(parsedPoseCsv.errors.length, 0);
+  assert.equal(parsedPoseCsv.cues.length, 4);
+  assert.equal(parsedPoseCsv.cues[2].moveSec, 2.0);
+  assert.deepEqual(parsedPoseCsv.cues[2].pose, { panDeg: 20, tiltDeg: -2, focalMm35: 72 });
 }
 
 console.log('스튜디오 음악·큐시트 파서, 분리 트랙, 기점 마킹 및 데모 WAV 테스트 통과');

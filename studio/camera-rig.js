@@ -400,10 +400,13 @@ export function createCameraRig({ THREE, scene, cfg }) {
   }
 
   function update(dt, nowSec) {
-    const alpha = 1 - Math.exp(-Math.max(0.001, dt) * 10);
+    const safeDt = Math.max(0.001, dt);
     for (const c of camConfigs) {
       const entry = entries.get(c.id);
       if (!entry) continue;
+
+      const dampRate = c._trackTight ? 28 : 11;
+      const alpha = 1 - Math.exp(-safeDt * dampRate);
 
       const targetPose = evaluateModulation(c.modulation, nowSec, {
         panDeg: c.panDeg,
