@@ -119,7 +119,8 @@ export function snapToGrid(raws, taken) {
 // moverIds: 끄는 사람들, raws: 각자 끈 위치, base: 끌기 시작할 때 모두의 위치 Map(id → {x, z, tier})
 // 끄는 사람이 다른 사람 자리에 놓이면, 그 사람은 비게 된 원래 자리(가장 가까운 곳)로 감.
 export function planSwap(people, moverIds, raws, base) {
-  const snaps = snapToGrid(raws, []);
+  const pinnedKeys = people.filter((p) => p.pinned && !moverIds.includes(p.id) && base.get(p.id).z < 0).map((p) => gridKeyOf(base.get(p.id).x, base.get(p.id).tier));
+  const snaps = snapToGrid(raws, pinnedKeys); // 고정된 사람 자리에는 놓지 않음
   const keyOf = (b) => (b.z < 0 ? gridKeyOf(b.x, b.tier) : null);
   const targetKeys = new Set(snaps.filter((s) => s.key).map((s) => s.key));
   const moverSet = new Set(moverIds);
@@ -208,10 +209,11 @@ function splitRow(k, rem) {
 }
 
 // 엇갈려 서기: 홀수 단은 정수 격자, 짝수 단은 반 칸 밀린 격자
-export function rowSeats(k, tier, s = GRID_S) {
+export function rowSeats(k, tier, s = GRID_S, taken = null) {
   const off = gridOffset(tier);
   const cand = [];
-  for (let j = -k - 2; j <= k + 2; j++) cand.push((j + off) * s);
+  const span = k + 2 + (taken ? taken.size : 0);
+  for (let j = -span; j <= span; j++) if (!taken || !taken.has(`${tier}:${j}`)) cand.push((j + off) * s);
   cand.sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
   return cand.slice(0, k).sort((a, b) => a - b);
 }
@@ -223,6 +225,9 @@ export const isChild = (p) => p.preset === 'k0' || p.preset === 'k1' || p.preset
 // opts.kidsFront: 아이들을 키와 상관없이 앞줄·가운데로 (성인과 함께 서는 팀)
 export function arrange(people, formation, choir, centerMode = 'small', opts = {}) {
   const kidsFront = !!opts.kidsFront;
+  const all = people;
+  const pinnedKeys = new Set(all.filter((p) => p.pinned && p.z < 0).map((p) => gridKeyOf(p.x, p.tier)));
+  people = all.filter((p) => !p.pinned); // 고정된 사람은 그대로 두고 나머지만 세움
   const f = FORMATIONS[formation];
   const R = f.tiers;
   const ncols = f.cols[1] - f.cols[0] + 1;
@@ -303,7 +308,7 @@ export function arrange(people, formation, choir, centerMode = 'small', opts = {
   for (const p of people) (byPart[p.part] ||= []).push(p);
   for (const pt in byPart) { byPart[pt].sort(byH); ptr[pt] = 0; }
   for (const { t, k, blocks } of rows) {
-    const seats = rowSeats(k, t, s);
+    const seats = rowSeats(k, t, s, pinnedKeys);
     let si = 0;
     for (const [pt, n] of blocks) {
       if (!n) continue;
@@ -324,7 +329,7 @@ export function arrange(people, formation, choir, centerMode = 'small', opts = {
     warnings.push('4부는 앞뒤 두 줄로 서는 것을 추천해요.');
   }
   const [lo, hi] = f.range;
-  const n = people.length;
+  const n = all.length;
   if (n < lo || n > hi) {
     warnings.push(`${n}명은 ${recommendFormation(n)} 배치가 맞아요. (${formation} 배치는 ${lo}~${hi}명)`);
   }
@@ -406,7 +411,8 @@ export function reduceHidden(people, formation, extras = [], opts = {}) {
   const f = FORMATIONS[formation];
   const half = ((f.cols[1] - f.cols[0] + 1) * CFG.COL_W) / 2 + 1e-6;
   const kidsFront = !!opts.kidsFront;
-  const same = (a, b) => a.part === b.part && (!kidsFront || isChild(a) === isChild(b));
+  const same = (a, b) => !a.pinned && !b.pinned && a.part === b.part && (!kidsFront || isChild(a) === isChild(b));
+  const deadline = Date.now() + (opts.budgetMs ?? 1200); // 답이 없으면 이 시간 안에서 찾은 만큼만
   const shapesAll = () => [...people, ...extras].map(shapeOf);
   const fullScore = () => { const sh = shapesAll(), m = new Map(sh.map((x) => [x.id, x])); return new Map(people.map((p) => [p.id, visOne(m.get(p.id), sh)])); };
   let score = fullScore();
@@ -429,8 +435,9 @@ export function reduceHidden(people, formation, extras = [], opts = {}) {
   const anyHidden = () => [...score.values()].some((v) => v.level > 0);
   for (let pass = 0; pass < 4 && anyHidden(); pass++) {
     let improved = false;
-    const bad = people.filter((p) => score.get(p.id).level > 0 && p.z < 0).sort((a, b) => score.get(b.id).score - score.get(a.id).score);
+    const bad = people.filter((p) => score.get(p.id).level > 0 && p.z < 0 && !p.pinned).sort((a, b) => score.get(b.id).score - score.get(a.id).score);
     for (const P of bad) {
+      if (Date.now() > deadline) break;
       if (score.get(P.id).level === 0) continue;
       let best = null;
       const a = { x: P.x, z: P.z, tier: P.tier };
@@ -452,9 +459,9 @@ export function reduceHidden(people, formation, extras = [], opts = {}) {
       }
       if (best) { best.apply(); moves++; improved = true; score = fullScore(); }
     }
-    if (!improved) break;
+    if (!improved || Date.now() > deadline) break;
   }
-  return { moves, vis: score };
+  return { moves, vis: score, gaveUp: [...score.values()].some((v) => v.level > 0) };
 }
 
 // 다른 배치들을 세워 보고 가려짐 결과를 돌려줌 (사람 목록은 건드리지 않음)
@@ -465,7 +472,7 @@ export function compareFormations(people, choir, centerMode, opts = {}, extras =
     if (people.length > f.tiers * CFG.PER_COL_MAX * ncols) continue;
     const copy = people.map((p) => ({ ...p }));
     arrange(copy, k, choir, centerMode, opts);
-    const { vis } = reduceHidden(copy, k, extras, opts);
+    const { vis } = reduceHidden(copy, k, extras, { ...opts, budgetMs: 300 });
     const vals = [...vis.values()];
     out.push({ formation: k, hidden: vals.filter((v) => v.level === 2).length, partly: vals.filter((v) => v.level === 1).length, fits: people.length >= f.range[0] && people.length <= f.range[1] });
   }

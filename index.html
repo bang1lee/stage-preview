@@ -157,6 +157,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
         <p class="hint" id="nameHint">Enter: 다음 사람 · Shift+Enter: 이전 사람 (앞줄 왼쪽부터 차례로)</p>
         <div class="row"><label>연령</label><select id="presetSel"></select></div>
         <div class="row" id="partBtns"><label>파트</label></div>
+        <div class="row"><button id="selPin">고정하기</button><span class="hint">고정한 사람은 자동 배치를 해도 그 자리에 있어요.</span></div>
         <div class="row"><button id="selRemove">선택한 사람 빼기</button><button id="selClear">선택 해제</button></div>
       </div>
     </section>
@@ -200,7 +201,7 @@ import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap, visibility, reduceHidden, compareFormations,
-} from './core.js?v=20261201d';
+} from './core.js?v=20261201e';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -504,6 +505,7 @@ const SKIN = new THREE.MeshStandardMaterial({ color: 0xf0c8a4, roughness: 0.7 })
 const HAIR = new THREE.MeshStandardMaterial({ color: 0x2e221c, roughness: 0.8 });
 const EYE = new THREE.MeshBasicMaterial({ color: 0x1a1410 });
 const RING = new THREE.MeshBasicMaterial({ color: 0xffd23f });
+const PIN = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
 const MARK_RED = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 const MARK_AMB = new THREE.MeshBasicMaterial({ color: 0xffb020 });
 const peopleGroup = new THREE.Group(); scene.add(peopleGroup);
@@ -555,9 +557,11 @@ function figure(height, gender, color, pid) {
   meshes.forEach((m) => { m.castShadow = true; m.userData.pid = pid; g.add(m); });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.27, 32), RING);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.visible = false; g.add(ring);
+  const pin = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.27, 32), PIN);
+  pin.rotation.x = -Math.PI / 2; pin.position.y = 0.011; pin.visible = false; g.add(pin);
   const marker = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), MARK_RED);
   marker.position.y = H + 0.14; marker.visible = false; g.add(marker);
-  return { group: g, meshes, ring, marker, r, neck, H };
+  return { group: g, meshes, ring, pin, marker, r, neck, H };
 }
 
 function personY(p) { return p.z < 0 ? tierTop(Math.min(CFG.NTIER, Math.max(1, Math.ceil(-p.z / CFG.TIER_D - 1e-6)))) : 0; }
@@ -581,6 +585,7 @@ function placePerson(p, fast = false) {
   const o = objs.get(p.id); if (!o) return;
   moveObj(o, p.x, personY(p), p.z, fast);
   o.ring.visible = selected.has(p.id);
+  if (o.pin) o.pin.visible = !!p.pinned && !selected.has(p.id);
   // 머리 위 이름표 (이름·키 켜진 것만, 바뀔 때만 다시 그림)
   const txt = [ui.names && displayName(p), ui.heights && `${p.height}cm`].filter(Boolean).join('\n');
   if (o.tagText !== txt) {
@@ -593,7 +598,7 @@ function placePerson(p, fast = false) {
 function disposeGroup(g) {
   g.traverse((m) => {
     if (m.geometry) m.geometry.dispose();
-    if (m.material && m.material !== SKIN && m.material !== HAIR && m.material !== EYE && m.material !== RING && m.material !== MARK_RED && m.material !== MARK_AMB) {
+    if (m.material && m.material !== SKIN && m.material !== HAIR && m.material !== EYE && m.material !== RING && m.material !== PIN && m.material !== MARK_RED && m.material !== MARK_AMB) {
       if (m.material.map) m.material.map.dispose();
       m.material.dispose();
     }
@@ -910,7 +915,7 @@ function renderPanel() {
     const res = suggestion.hidden + suggestion.partly === 0 ? '모두 보여요' : `가려짐 ${suggestion.hidden}명 · 일부 ${suggestion.partly}명으로 줄어요`;
     sug = `<div class="warn">${now}<br>${suggestion.formation} 배치로 바꾸면 ${res}.<br><button data-form="${suggestion.formation}">${suggestion.formation} 배치로 바꾸기</button></div>`;
   } else if (suggestion && suggestion.none) {
-    sug = `<div class="warn">자리를 바꿔 봐도 ${suggestion.curH ? `${suggestion.curH}명이 가려지고 ` : ''}${suggestion.curP ? `${suggestion.curP}명이 일부 가려져요` : ''}. 다른 배치로도 줄지 않아요. 주황 점은 객석 옆자리에서 일부만 가려지는 경우예요.</div>`;
+    sug = `<p class="hint">모두 보이게 하는 자리는 찾지 못했어요. 찾은 만큼만 반영했어요 (가려짐 ${suggestion.curH} · 일부 ${suggestion.curP}).</p>`;
   }
   $('formNote').innerHTML = sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
 
@@ -931,8 +936,12 @@ function renderSelection() {
   sec.classList.toggle('empty', sel.length === 0);
   $('selCount').textContent = sel.length ? `(${sel.length}명)` : '';
   const parts = CHOIRS[state.choir].parts;
-  $('quickSel').innerHTML = `<button data-qs="all">전체 선택</button>` + (parts.length > 1 ? parts.map((pt) => `<button data-qs="${pt}">${PART_NAMES[pt]}</button>`).join('') : '');
+  $('quickSel').innerHTML = `<button data-qs="all">전체 선택</button>` + (parts.length > 1 ? parts.map((pt) => `<button data-qs="${pt}">${PART_NAMES[pt]}</button>`).join('') : '')
+    + (state.people.some((p) => p.pinned) ? `<button data-qs="pinned">고정된 사람</button>` : '');
   if (!sel.length) return;
+  const allPinned = sel.every((p) => p.pinned);
+  $('selPin').textContent = allPinned ? '고정 풀기' : '고정하기';
+  $('selPin').classList.toggle('on', allPinned);
   const avg = Math.round(sel.reduce((a, p) => a + p.height, 0) / sel.length);
   const hIn = $('hInput');
   if (document.activeElement !== hIn) hIn.value = avg;
@@ -957,7 +966,8 @@ function renderLegend() {
 
 function renderStatus() {
   const n = state.people.length;
-  let s = `${state.formation} 배치 · ${n}명 · ${CHOIRS[state.choir].name}`;
+  const pinned = state.people.filter((p) => p.pinned).length;
+  let s = `${state.formation} 배치 · ${n}명 · ${CHOIRS[state.choir].name}${pinned ? ` · 고정 ${pinned}명` : ''}`;
   if (ui.hidden) {
     s += hiddenCount.full || hiddenCount.part
       ? ` · <span style="color:#ff6b61">●</span> 얼굴 가려짐 ${hiddenCount.full}명 · <span style="color:#ffb020">●</span> 일부 가려짐 ${hiddenCount.part}명`
@@ -991,7 +1001,7 @@ $('panel').addEventListener('click', (e) => {
     state.centerMode = d.cm; doArrange(); track('centerMode', { m: d.cm });
   } else if (d.qs) {
     selected.clear();
-    state.people.forEach((p) => { if (d.qs === 'all' || p.part === d.qs) selected.add(p.id); });
+    state.people.forEach((p) => { if (d.qs === 'all' || p.part === d.qs || (d.qs === 'pinned' && p.pinned)) selected.add(p.id); });
     state.people.forEach(placePerson); renderSelection();
   } else if (d.dh) {
     editSelected((p) => { p.height = Math.max(80, Math.min(210, p.height + +d.dh)); });
@@ -999,6 +1009,12 @@ $('panel').addEventListener('click', (e) => {
     editSelected((p) => { p.gender = d.g; });
   } else if (d.part) {
     editSelected((p) => { p.part = d.part; p.partManual = true; });
+  } else if (b.id === 'selPin') {
+    const sel = state.people.filter((p) => selected.has(p.id));
+    const pin = !sel.every((p) => p.pinned);
+    sel.forEach((p) => { p.pinned = pin; });
+    state.people.forEach((p) => placePerson(p)); renderPanel(); renderStatus(); save();
+    track('pin', { n: sel.length, on: pin });
   } else if (b.id === 'selClear') {
     selected.clear(); state.people.forEach(placePerson); renderSelection();
   } else if (b.id === 'selRemove') {
@@ -1249,7 +1265,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   if (hit && hit.object.userData.pid !== 'cond') {
     const p = state.people.find((q) => q.id === hit.object.userData.pid);
     if (p) {
-      const hid = p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐(옆자리 포함)' : '';
+      const hid = (p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐(옆자리 포함)' : '') + (p.pinned ? ' · 고정' : '');
       tip.textContent = `${displayName(p)} · ${p.height}cm${p.part !== 'U' ? ' · ' + PART_NAMES[p.part] : ''}${hid}`;
       const rect = view.getBoundingClientRect();
       tip.style.left = ev.clientX - rect.left + 14 + 'px'; tip.style.top = ev.clientY - rect.top + 14 + 'px';

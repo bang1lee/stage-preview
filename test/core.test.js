@@ -180,3 +180,34 @@ console.log('섞인 팀 아이들 앞줄 테스트 통과');
   assert.equal(visibility(ppl).get(2).level, 2, '바로 뒤 작은 아이는 가려짐');
 }
 console.log('가려짐 줄이기 테스트 통과');
+
+// 11. 고정하기: 자동 배치·가려짐 줄이기·끌어 바꾸기에서 고정된 사람은 그대로
+{
+  const ppl = team([['k4', 'F', 12], ['k4', 'M', 8]]);
+  assignParts(ppl, 'p4', true);
+  arrange(ppl, 'B', 'p4');
+  const pin = ppl[3];
+  pin.pinned = true; pin.x = 1.8375; pin.z = tierZ(2); pin.tier = 2; // 일부러 다른 자리에
+  const at = { x: pin.x, z: pin.z, tier: pin.tier };
+  arrange(ppl, 'C', 'p4');
+  reduceHidden(ppl, 'C', [], {});
+  assert.deepEqual({ x: pin.x, z: pin.z, tier: pin.tier }, at, '자동 배치에도 그대로');
+  const keys = ppl.map((p) => gridKeyOf(p.x, p.tier));
+  assert.equal(new Set(keys).size, ppl.length, '고정 자리와 겹치지 않음');
+  // 다른 사람을 고정된 자리로 끌어도 밀려나지 않음
+  const other = ppl.find((p) => p !== pin && p.tier === 1);
+  const base = new Map(ppl.map((p) => [p.id, { x: p.x, z: p.z, tier: p.tier }]));
+  const r = planSwap(ppl, [other.id], [{ x: pin.x, z: pin.z }], base);
+  assert.ok(!r.displaced.includes(pin.id));
+  assert.notEqual(gridKeyOf(r.targets.get(other.id).x, r.targets.get(other.id).tier), gridKeyOf(pin.x, pin.tier));
+}
+// 12. 답이 없으면 포기: 시간 제한 안에서 멈춤
+{
+  const ppl = team([['k4', 'F', 50], ['k4', 'M', 40]]);
+  assignParts(ppl, 'p4', true); arrange(ppl, 'G', 'p4');
+  const t0 = Date.now();
+  const r = reduceHidden(ppl, 'G', [], { budgetMs: 200 });
+  assert.ok(Date.now() - t0 < 1500, '오래 걸리지 않음');
+  assert.equal(typeof r.gaveUp, 'boolean');
+}
+console.log('고정·포기 테스트 통과');
