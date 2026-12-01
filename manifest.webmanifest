@@ -1,0 +1,18 @@
+{
+  "name": "무대 미리보기 스튜디오 (Stage Lighting & PTZ)",
+  "short_name": "Stage Studio",
+  "description": "방송실 스튜디오용 무대 조명 영향도 및 PTZ 3채널 멀티뷰 시뮬레이터",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#131519",
+  "theme_color": "#131519",
+  "icons": [
+    {
+      "src": "studio/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

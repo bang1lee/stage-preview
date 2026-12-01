@@ -104,3 +104,10 @@ python -m http.server 8765
   - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학 HUD)
   - `studio/studio-ui.js`, `studio/studio.css` — 우측 토글 멀티뷰 모니터 도크, 좌측 미니 조명 설계 툴, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
 - **설계/의도 문서**: [docs/intent/studio-lighting-ptz.md](docs/intent/studio-lighting-ptz.md), [docs/architecture-roadmap.md](docs/architecture-roadmap.md)
+
+## 배포된 GitHub Pages 웹앱 (`bang1lee/stage-preview`)
+
+- **스튜디오 모드 바로 열기**: https://bang1lee.github.io/stage-preview/?role=studio
+- **기본 입장(팀 선택 포함)**: https://bang1lee.github.io/stage-preview/
+- **PWA 설치 지원**: `manifest.webmanifest`, `studio/icon.svg`, `.nojekyll` 포함 (브라우저 앱 설치 및 standalone 실행 가능)
+- **브랜치/원격 전략**: `upstream`(`tpwns432-maker/stage-preview`)의 `main`을 그대로 보존하고 `origin`(`bang1lee/stage-preview`)의 `feat/studio-lighting-ptz` 브랜치에서 GitHub Pages를 서빙합니다. 추후 `upstream/main`으로 PR/머지하기 쉽게 분리되어 있습니다.
