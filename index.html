@@ -163,7 +163,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 
     <section>
       <h2>보기</h2>
-      <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석에서 얼굴이 가려지는 사람 표시</label>
+      <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석(가운데·왼쪽·오른쪽)에서 얼굴이 가려지는 사람 표시</label>
       <label class="toggle"><input type="checkbox" id="tNames" checked> 머리 위에 이름 표시</label>
       <label class="toggle"><input type="checkbox" id="tHeight"> 머리 위에 키 표시</label>
       <label class="toggle"><input type="checkbox" id="tLabels" checked> 칸·단 번호 표시</label>
@@ -199,8 +199,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
-  gridPoints, snapToGrid, gridKeyOf, planSwap,
-} from './core.js?v=20261201c';
+  gridPoints, snapToGrid, gridKeyOf, planSwap, visibility, reduceHidden, compareFormations,
+} from './core.js?v=20261201d';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -213,6 +213,7 @@ let state = DEFAULT();
 const ui = { hidden: true, names: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
 const selected = new Set();
 let lastWarnings = [];
+let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
 
 function addPerson(preset, gender) {
   const id = state.nextId++;
@@ -728,10 +729,9 @@ function clampInst(it) {
   it.x = Math.max(-CFG.STAGE_W / 2 + 0.4, Math.min(CFG.STAGE_W / 2 - 0.4, it.x));
   it.z = Math.max(0.3, Math.min(CFG.FLOOR_D - 0.3, it.z));
 }
-function layoutInstruments() {
+function layoutInstruments(cx = colX(2) + 0.6, cz = CFG.FLOOR_D - 0.6) { // cx, cz: 반원의 중심 (객석 쪽)
   const order = INSTRUMENTS.map((i) => i.key);
   const sorted = [...state.instruments].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.id - b.id);
-  const cx = colX(2) + 0.6, cz = CFG.FLOOR_D - 0.6; // 반원의 중심 (객석 쪽)
   [sorted.slice(0, 6), sorted.slice(6, 14), sorted.slice(14)].forEach((row, ri) => {
     const R = 1.7 + ri * 1.05, n = row.length;
     const spread = Math.min((150 * Math.PI) / 180, Math.max(0, n - 1) * ((34 - ri * 8) * Math.PI) / 180);
@@ -742,6 +742,42 @@ function layoutInstruments() {
       clampInst(it);
     });
   });
+}
+// 악기 연주자는 가리기만 하는 것으로 계산에 넣음 (앉으면 낮음)
+const instExtras = () => state.instruments.map((it) => ({ id: 'inst:' + it.id, x: it.x, z: it.z, footY: 0, height: instByKey(it.type).seated ? 121 : 168 }));
+function hitsFurniture(it) {
+  const P = CFG.PIANO;
+  if (it.x > P.x0 - 0.9 && it.x < P.x0 + P.l + 0.3 && it.z > P.z - P.w / 2 - 0.35 && it.z < P.z + P.w / 2 + 0.35) return true;
+  return Math.abs(it.x - colX(7)) < 0.6 && Math.abs(it.z - 1.4) < 0.6; // 사회자 단상
+}
+// 아무도 가리지 않는 바닥 위치를 고름: 피아노 쪽부터, 안 되면 반대쪽
+// 무대 앞 가장자리를 따라 한 줄(넘치면 두 줄)로: side -1 피아노 쪽(왼쪽 끝부터), +1 반대쪽
+function layoutInstrumentsLine(side) {
+  const order = INSTRUMENTS.map((i) => i.key);
+  const sorted = [...state.instruments].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.id - b.id);
+  sorted.forEach((it, i) => {
+    const row = Math.floor(i / 6), k = i % 6;
+    it.x = side * (CFG.STAGE_W / 2 - 0.6 - k * 0.9);
+    it.z = CFG.FLOOR_D - 0.45 - row * 0.95;
+    clampInst(it);
+  });
+}
+function autoPlaceInstruments() {
+  if (!state.instruments.length) return;
+  const near = colX(2) + 0.6, cands = [];
+  // 피아노 쪽부터: 반원 → 앞 가장자리 한 줄, 안 되면 반대쪽
+  for (const cx of [near, -5.6, -6.8]) for (const cz of [CFG.FLOOR_D - 0.6, CFG.FLOOR_D - 0.25]) cands.push(() => layoutInstruments(cx, cz));
+  cands.push(() => layoutInstrumentsLine(-1));
+  for (const cx of [-near, 5.6, 6.8]) for (const cz of [CFG.FLOOR_D - 0.6, CFG.FLOOR_D - 0.25]) cands.push(() => layoutInstruments(cx, cz));
+  cands.push(() => layoutInstrumentsLine(1));
+  let best = null;
+  cands.forEach((place, i) => {
+    place();
+    const vals = [...visibility(state.people, instExtras()).values()];
+    const sc = (state.instruments.some(hitsFurniture) ? 1000 : 0) + 10 * vals.filter((v) => v.level === 2).length + vals.filter((v) => v.level === 1).length + i * 0.01;
+    if (!best || sc < best.sc) best = { sc, place };
+  });
+  best.place();
 }
 function moveObj(o, x, y, z, fast) {
   if (!o.placed) { o.group.position.set(x, y, z); o.placed = true; return; }
@@ -780,7 +816,7 @@ function setInstCount(type, want) {
     const drop = new Set(cur.sort((a, b) => b.id - a.id).slice(0, cur.length - want).map((it) => it.id));
     state.instruments = state.instruments.filter((it) => !drop.has(it.id));
   }
-  layoutInstruments(); syncInstruments(); scheduleVisibility(); renderInstPanel(); save();
+  autoPlaceInstruments(); syncInstruments(); scheduleVisibility(); renderInstPanel(); save();
   track('instruments', Object.fromEntries(INSTRUMENTS.map((i) => [i.key, state.instruments.filter((it) => it.type === i.key).length]).filter(([, n]) => n)));
 }
 function renderInstPanel() {
@@ -795,27 +831,10 @@ const ray = new THREE.Raycaster();
 let hiddenCount = { full: 0, part: 0 };
 function checkVisibility() {
   hiddenCount = { full: 0, part: 0 };
-  scene.updateMatrixWorld(true);
-  const eye = new THREE.Vector3(CFG.EYE.x, -CFG.STAGE_H + CFG.EYE.y, CFG.EYE.z);
-  const blockers = [];
-  // 지휘자는 객석 자리에 따라 가리는 사람이 달라 계산에서 뺌
-  for (const [id, o] of objs) if (id !== 'cond') blockers.push(...o.meshes);
-  const target = new THREE.Vector3(), dir = new THREE.Vector3();
+  const vis = visibility(state.people, instExtras()); // 지휘자는 넣지 않음
   for (const p of state.people) {
-    const o = objs.get(p.id);
-    const r = o.r;
-    const c = new THREE.Vector3(p.x, personY(p) + o.neck + r, p.z);
-    const pts = [[0, 0.2], [-0.45, 0.2], [0.45, 0.2], [0, 0.6], [0, -0.35]];
-    let blocked = 0;
-    for (const [dx, dy] of pts) {
-      target.set(c.x + dx * r, c.y + dy * r, c.z + r * 0.85);
-      dir.subVectors(target, eye);
-      const dist = dir.length();
-      ray.set(eye, dir.normalize()); ray.far = dist - 0.02;
-      const hits = ray.intersectObjects(blockers, false);
-      if (hits.some((h) => h.object.userData.pid !== p.id)) blocked++;
-    }
-    const lvl = blocked >= 3 ? 2 : blocked >= 1 ? 1 : 0;
+    const o = objs.get(p.id); if (!o) continue;
+    const lvl = vis.get(p.id).level;
     p._hidden = lvl;
     if (lvl === 2) hiddenCount.full++; else if (lvl === 1) hiddenCount.part++;
     o.marker.visible = ui.hidden && lvl > 0;
@@ -832,13 +851,37 @@ function scheduleVisibility() {
 
 // ---------- 화면 갱신 ----------
 function doArrange() {
-  const r = arrange(state.people, state.formation, state.choir, state.centerMode, { kidsFront: state.kidsFront });
+  const opts = { kidsFront: state.kidsFront };
+  const r = arrange(state.people, state.formation, state.choir, state.centerMode, opts);
+  reduceHidden(state.people, state.formation, [], opts);
+  autoPlaceInstruments();
+  if (state.instruments.length) reduceHidden(state.people, state.formation, instExtras(), opts);
   lastWarnings = r.warnings;
-  state.people.forEach(placePerson);
+  state.people.forEach((p) => placePerson(p));
+  state.instruments.forEach((it) => placeInst(it));
   updateArea();
   scheduleVisibility();
+  suggestion = null;
   renderPanel();
   save();
+  suggestFormation();
+}
+// 가려지는 사람이 있으면 다른 배치를 세워 보고, 더 나은 배치가 있으면 알려 줌
+let suggestTimer = 0;
+function suggestFormation() {
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(() => {
+    const opts = { kidsFront: state.kidsFront };
+    const cur = [...visibility(state.people, instExtras()).values()];
+    const curH = cur.filter((v) => v.level === 2).length, curP = cur.filter((v) => v.level === 1).length;
+    if (!curH && !curP) { suggestion = null; renderPanel(); return; }
+    const list = compareFormations(state.people, state.choir, state.centerMode, opts, instExtras())
+      .filter((o) => o.formation !== state.formation)
+      .sort((a, b) => a.hidden * 10 + a.partly - (b.hidden * 10 + b.partly) || (b.fits - a.fits));
+    const best = list[0];
+    suggestion = best && best.hidden * 10 + best.partly < curH * 10 + curP ? { ...best, curH, curP } : { none: true, curH, curP };
+    renderPanel();
+  }, 80);
 }
 
 const $ = (id) => document.getElementById(id);
@@ -861,7 +904,15 @@ function renderPanel() {
       : w.includes('배치가 맞아요') ? `<br><button data-form="${rec}">${rec} 배치로 바꾸기</button>` : '';
     return `<div class="warn">${esc(w)}${btn}</div>`;
   }).join('');
-  $('formNote').innerHTML = warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
+  let sug = '';
+  if (suggestion && !suggestion.none) {
+    const now = `지금 배치에서는 ${suggestion.curH ? `${suggestion.curH}명이 가려지고 ` : ''}${suggestion.curP ? `${suggestion.curP}명이 일부 가려져요.` : ''}`;
+    const res = suggestion.hidden + suggestion.partly === 0 ? '모두 보여요' : `가려짐 ${suggestion.hidden}명 · 일부 ${suggestion.partly}명으로 줄어요`;
+    sug = `<div class="warn">${now}<br>${suggestion.formation} 배치로 바꾸면 ${res}.<br><button data-form="${suggestion.formation}">${suggestion.formation} 배치로 바꾸기</button></div>`;
+  } else if (suggestion && suggestion.none) {
+    sug = `<div class="warn">자리를 바꿔 봐도 ${suggestion.curH ? `${suggestion.curH}명이 가려지고 ` : ''}${suggestion.curP ? `${suggestion.curP}명이 일부 가려져요` : ''}. 다른 배치로도 줄지 않아요. 주황 점은 객석 옆자리에서 일부만 가려지는 경우예요.</div>`;
+  }
+  $('formNote').innerHTML = sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
 
   $('choirs').innerHTML = Object.entries(CHOIRS).map(([k, c]) => `<button class="${k === state.choir ? 'on' : ''}" data-choir="${k}">${c.name}</button>`).join('');
   const parts = CHOIRS[state.choir].parts;
@@ -989,7 +1040,7 @@ $('instComp').addEventListener('click', (e) => {
 $('instComp').addEventListener('change', (e) => { const i = e.target.closest('input.icnt'); if (i) setInstCount(i.dataset.inst, +i.value); });
 $('instComp').addEventListener('focusin', (e) => { if (e.target.matches('input.icnt')) e.target.select(); });
 $('kidsFront').addEventListener('change', (e) => { state.kidsFront = e.target.checked; doArrange(); track('kidsFront', { on: state.kidsFront }); });
-$('instRelayout').addEventListener('click', () => { layoutInstruments(); state.instruments.forEach((it) => placeInst(it)); scheduleVisibility(); save(); track('instRelayout'); });
+$('instRelayout').addEventListener('click', () => { autoPlaceInstruments(); state.instruments.forEach((it) => placeInst(it)); scheduleVisibility(); save(); track('instRelayout'); });
 $('hInput').addEventListener('focus', (e) => e.target.select());
 $('hInput').addEventListener('change', (e) => {
   const v = Math.round(+e.target.value);
@@ -1198,7 +1249,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   if (hit && hit.object.userData.pid !== 'cond') {
     const p = state.people.find((q) => q.id === hit.object.userData.pid);
     if (p) {
-      const hid = p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐' : '';
+      const hid = p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐(옆자리 포함)' : '';
       tip.textContent = `${displayName(p)} · ${p.height}cm${p.part !== 'U' ? ' · ' + PART_NAMES[p.part] : ''}${hid}`;
       const rect = view.getBoundingClientRect();
       tip.style.left = ev.clientX - rect.left + 14 + 'px'; tip.style.top = ev.clientY - rect.top + 14 + 'px';

@@ -330,3 +330,144 @@ export function arrange(people, formation, choir, centerMode = 'small', opts = {
   }
   return { warnings, spacing: s };
 }
+
+// ---------- 얼굴 가려짐 (객석 기준) ----------
+// 객석 가운데(무게 2)와 왼쪽·오른쪽(무게 1) 앉은 눈높이에서 각자 얼굴 5점이 보이는지 셈.
+// 사람 모양은 화면 인형과 같은 치수: 머리 = 구, 몸(팔 포함) = 상자. 지휘자는 넣지 않음.
+export const EYES = [
+  { x: 0, w: 2, key: 'c' },
+  { x: -6, w: 1, key: 'l' },
+  { x: 6, w: 1, key: 'r' },
+].map((e) => ({ ...e, y: -CFG.STAGE_H + CFG.EYE.y, z: CFG.EYE.z }));
+
+export function bodyDims(heightCm) {
+  const H = heightCm / 100, child = H < 1.45;
+  const r = H * (child ? 0.083 : 0.066);
+  return { H, r, neck: H - 2 * r, sw: H * (child ? 0.105 : 0.115) };
+}
+export const footY = (p) => (p.z < 0 ? tierTop(p.tier) : 0);
+function shapeOf(o) {
+  const d = bodyDims(o.height), y0 = o.footY ?? footY(o);
+  return {
+    id: o.id, x: o.x, z: o.z,
+    hc: { x: o.x, y: y0 + d.neck + d.r, z: o.z - d.r * 0.1 }, hr: d.r * 1.07,
+    box: { x0: o.x - d.sw * 1.15, x1: o.x + d.sw * 1.15, y0, y1: y0 + d.neck, z0: o.z - 0.12, z1: o.z + 0.12 },
+    face: { x: o.x, y: y0 + d.neck + d.r, z: o.z + d.r * 0.85, r: d.r },
+  };
+}
+const FACE_PTS = [[0, 0.2], [-0.45, 0.2], [0.45, 0.2], [0, 0.6], [0, -0.35]];
+function segHitsSphere(E, T, c, R) {
+  const dx = T.x - E.x, dy = T.y - E.y, dz = T.z - E.z;
+  const fx = E.x - c.x, fy = E.y - c.y, fz = E.z - c.z;
+  const a = dx * dx + dy * dy + dz * dz, b = 2 * (fx * dx + fy * dy + fz * dz), cc = fx * fx + fy * fy + fz * fz - R * R;
+  const disc = b * b - 4 * a * cc; if (disc < 0) return false;
+  const s = Math.sqrt(disc), t1 = (-b - s) / (2 * a), t2 = (-b + s) / (2 * a);
+  return (t1 > 0 && t1 < 0.995) || (t2 > 0 && t2 < 0.995);
+}
+function segHitsBox(E, T, b) {
+  let t0 = 0, t1 = 0.995;
+  for (const [e, t, lo, hi] of [[E.x, T.x, b.x0, b.x1], [E.y, T.y, b.y0, b.y1], [E.z, T.z, b.z0, b.z1]]) {
+    const d = t - e;
+    if (Math.abs(d) < 1e-9) { if (e < lo || e > hi) return false; continue; }
+    let a = (lo - e) / d, c = (hi - e) / d; if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, c); if (t0 > t1) return false;
+  }
+  return true;
+}
+// 한 사람의 가려짐: { c, l, r: 각 눈에서 가려진 점 수(0~5), score, level(0 보임, 1 일부, 2 가려짐) }
+function visOne(me, shapes) {
+  const res = { score: 0 };
+  const front = shapes.filter((s) => s.id !== me.id && s.z > me.z - 0.05);
+  for (const E of EYES) {
+    let n = 0;
+    for (const [dx, dy] of FACE_PTS) {
+      const T = { x: me.face.x + dx * me.face.r, y: me.face.y + dy * me.face.r, z: me.face.z };
+      for (const s of front) {
+        const k = (s.z - E.z) / (T.z - E.z); if (k <= 0 || k >= 1) continue;
+        const lx = E.x + (T.x - E.x) * k; if (Math.abs(lx - s.x) > 0.6) continue;
+        if (segHitsSphere(E, T, s.hc, s.hr) || segHitsBox(E, T, s.box)) { n++; break; }
+      }
+    }
+    res[E.key] = n; res.score += n * E.w;
+  }
+  res.level = res.c >= 3 ? 2 : res.c >= 1 || res.l >= 3 || res.r >= 3 ? 1 : 0;
+  return res;
+}
+// people: 계단·바닥에 선 사람들, extras: 가리기만 하는 것(악기 연주자 등 {id, x, z, footY, height})
+export function visibility(people, extras = []) {
+  const shapes = [...people, ...extras].map(shapeOf);
+  const byId = new Map(shapes.map((s) => [s.id, s]));
+  return new Map(people.map((p) => [p.id, visOne(byId.get(p.id), shapes)]));
+}
+
+// 가려지는 사람이 생기지 않게: 규칙대로 선 뒤, 가려진 사람을 같은 파트·같은 구분(아이/어른) 안에서
+// 자리를 바꾸거나 배치 안의 빈 자리로 옮겨 봄. 가려짐 점수가 줄 때만 받아들임.
+export function reduceHidden(people, formation, extras = [], opts = {}) {
+  const f = FORMATIONS[formation];
+  const half = ((f.cols[1] - f.cols[0] + 1) * CFG.COL_W) / 2 + 1e-6;
+  const kidsFront = !!opts.kidsFront;
+  const same = (a, b) => a.part === b.part && (!kidsFront || isChild(a) === isChild(b));
+  const shapesAll = () => [...people, ...extras].map(shapeOf);
+  const fullScore = () => { const sh = shapesAll(), m = new Map(sh.map((x) => [x.id, x])); return new Map(people.map((p) => [p.id, visOne(m.get(p.id), sh)])); };
+  let score = fullScore();
+  const slots = gridPoints().filter((g) => g.t <= f.tiers && Math.abs(g.x) <= half);
+  // 옮긴 자리 앞뒤로 영향 받는 사람만 다시 계산
+  const affected = (spots) => people.filter((p) => spots.some((m) => p.z <= m.z + 0.01 && Math.abs(p.x - m.x) < 3.2));
+  function gainOf(apply, undo, spots) {
+    const ids = new Set(affected(spots).map((p) => p.id));
+    let oldSum = 0; for (const id of ids) oldSum += score.get(id).score;
+    apply();
+    const sh = shapesAll(), m = new Map(sh.map((x) => [x.id, x]));
+    for (const p of affected(spots)) ids.add(p.id);
+    let newSum = 0;
+    for (const id of ids) newSum += visOne(m.get(id), sh).score;
+    let oldAll = 0; for (const id of ids) oldAll += score.get(id).score;
+    undo();
+    return oldAll - newSum;
+  }
+  let moves = 0;
+  const anyHidden = () => [...score.values()].some((v) => v.level > 0);
+  for (let pass = 0; pass < 4 && anyHidden(); pass++) {
+    let improved = false;
+    const bad = people.filter((p) => score.get(p.id).level > 0 && p.z < 0).sort((a, b) => score.get(b.id).score - score.get(a.id).score);
+    for (const P of bad) {
+      if (score.get(P.id).level === 0) continue;
+      let best = null;
+      const a = { x: P.x, z: P.z, tier: P.tier };
+      // 1) 같은 파트·구분끼리 자리 바꾸기
+      for (const Q of people) {
+        if (Q === P || !same(P, Q) || Q.z >= 0) continue;
+        const b = { x: Q.x, z: Q.z, tier: Q.tier };
+        const g = gainOf(() => { Object.assign(P, b); Object.assign(Q, a); }, () => { Object.assign(P, a); Object.assign(Q, b); }, [a, b]);
+        if (g > 1e-9 && (!best || g > best.gain)) best = { gain: g, apply: () => { Object.assign(P, b); Object.assign(Q, a); } };
+      }
+      // 2) 배치 안의 빈 자리로 (같은 파트·구분이 서 있는 단에서만)
+      const tiersOk = new Set(people.filter((q) => same(P, q) && q.z < 0).map((q) => q.tier));
+      const taken = new Set(people.filter((q) => q.z < 0).map((q) => gridKeyOf(q.x, q.tier)));
+      for (const s of slots) {
+        if (taken.has(s.key) || !tiersOk.has(s.t)) continue;
+        const b = { x: s.x, z: s.z, tier: s.t };
+        const g = gainOf(() => Object.assign(P, b), () => Object.assign(P, a), [a, b]);
+        if (g > 1e-9 && (!best || g > best.gain)) best = { gain: g, apply: () => Object.assign(P, b) };
+      }
+      if (best) { best.apply(); moves++; improved = true; score = fullScore(); }
+    }
+    if (!improved) break;
+  }
+  return { moves, vis: score };
+}
+
+// 다른 배치들을 세워 보고 가려짐 결과를 돌려줌 (사람 목록은 건드리지 않음)
+export function compareFormations(people, choir, centerMode, opts = {}, extras = []) {
+  const out = [];
+  for (const [k, f] of Object.entries(FORMATIONS)) {
+    const ncols = f.cols[1] - f.cols[0] + 1;
+    if (people.length > f.tiers * CFG.PER_COL_MAX * ncols) continue;
+    const copy = people.map((p) => ({ ...p }));
+    arrange(copy, k, choir, centerMode, opts);
+    const { vis } = reduceHidden(copy, k, extras, opts);
+    const vals = [...vis.values()];
+    out.push({ formation: k, hidden: vals.filter((v) => v.level === 2).length, partly: vals.filter((v) => v.level === 1).length, fits: people.length >= f.range[0] && people.length <= f.range[1] });
+  }
+  return out;
+}

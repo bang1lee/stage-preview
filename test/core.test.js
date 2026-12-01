@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints, planSwap, tierZ, isChild } from '../core.js';
+import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints, planSwap, tierZ, isChild, visibility, reduceHidden } from '../core.js';
 
 function team(spec) {
   // spec: [[presetKey, gender, count], ...]
@@ -149,3 +149,34 @@ console.log('아이들 앞으로 테스트 통과');
   }
 }
 console.log('섞인 팀 아이들 앞줄 테스트 통과');
+
+// 10. 가려지는 사람이 없게: 자리 바꾸기로 가려짐이 0이 되고, 파트·아이 규칙은 지킴
+{
+  const run = (spec, f, c) => {
+    const ppl = team(spec);
+    assignParts(ppl, c, true);
+    arrange(ppl, f, c, 'small', { kidsFront: true });
+    const parts = new Map(ppl.map((p) => [p.id, p.part]));
+    const { vis } = reduceHidden(ppl, f, [], { kidsFront: true });
+    assert.ok(ppl.every((p) => p.part === parts.get(p.id)), '파트는 그대로');
+    const keys = new Set(ppl.map((p) => gridKeyOf(p.x, p.tier)));
+    assert.equal(keys.size, ppl.length, '겹침 없음');
+    return [...vis.values()];
+  };
+  for (const [spec, f, c] of [
+    [[['k3', 'F', 15], ['k3', 'M', 10]], 'D', 'p3'],
+    [[['k4', 'F', 24], ['k4', 'M', 16]], 'E', 'p4'],
+    [[['k1', 'F', 4], ['k1', 'M', 3], ['k2', 'F', 5], ['k2', 'M', 3]], 'B', 'unison'],
+    [[['k0', 'F', 3], ['k1', 'M', 3], ['k4', 'F', 8], ['k4', 'M', 6]], 'B', 'p2'],
+  ]) {
+    const v = run(spec, f, c);
+    assert.equal(v.filter((x) => x.level > 0).length, 0, `${f} ${c} 가려짐 0`);
+  }
+  // 키 큰 사람이 바로 앞에 서면 가려짐으로 잡힘
+  const ppl = [
+    { id: 1, preset: 'k4', gender: 'M', height: 185, part: 'U', x: 0, z: tierZ(1), tier: 1 },
+    { id: 2, preset: 'k0', gender: 'F', height: 105, part: 'U', x: 0, z: tierZ(2), tier: 2 },
+  ];
+  assert.equal(visibility(ppl).get(2).level, 2, '바로 뒤 작은 아이는 가려짐');
+}
+console.log('가려짐 줄이기 테스트 통과');
