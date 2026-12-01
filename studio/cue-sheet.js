@@ -129,6 +129,350 @@ export function defaultDemoCueSheet() {
   ]);
 }
 
+// ---------- 음악 기점 마커 ----------
+
+export function normalizeMarker(raw, idx = 0) {
+  const parsedTime = parseTimecode(raw?.timeSec ?? raw?.time ?? 0);
+  const timeSec = parsedTime === null ? 0 : parsedTime;
+  const label = String(raw?.label || '').trim().slice(0, 48) || `기점 ${idx + 1}`;
+  const id = String(raw?.id || `mk_${idx + 1}_${Math.round(timeSec * 100)}`);
+  return { id, timeSec, label };
+}
+
+export function sortMarkers(markers = []) {
+  return [...markers]
+    .map((m, idx) => normalizeMarker(m, idx))
+    .sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
+}
+
+export function defaultDemoMarkers() {
+  return sortMarkers([
+    { id: 'mk_demo_1', timeSec: 0, label: '전주 오픈' },
+    { id: 'mk_demo_2', timeSec: 7.5, label: '피아노 도입' },
+    { id: 'mk_demo_3', timeSec: 14.0, label: '1절 합창' },
+    { id: 'mk_demo_4', timeSec: 21.5, label: '솔로 파트' },
+    { id: 'mk_demo_5', timeSec: 29.0, label: '지휘자 전환' },
+    { id: 'mk_demo_6', timeSec: 35.5, label: '클라이맥스' },
+    { id: 'mk_demo_7', timeSec: 42.0, label: '엔딩 여운' },
+  ]);
+}
+
+export function findNearestMarker(markers = [], timeSec = 0, toleranceSec = 0.4) {
+  const t = Number(timeSec);
+  if (!Number.isFinite(t) || !Array.isArray(markers) || !markers.length) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const m of markers) {
+    const d = Math.abs((Number(m?.timeSec) || 0) - t);
+    if (d <= toleranceSec && d < bestDist) {
+      bestDist = d;
+      best = m;
+    }
+  }
+  return best;
+}
+
+// ---------- 카메라 큐시트 (독립 트랙) ----------
+
+export function normalizeCameraCue(raw, idx = 0) {
+  const parsedTime = parseTimecode(raw?.timeSec ?? raw?.time ?? 0);
+  const timeSec = parsedTime === null ? 0 : parsedTime;
+  const camId = resolveCamId(raw?.camId ?? raw?.cam) || 'cam1';
+  const shotId = resolveShotId(raw?.shotId ?? raw?.shot) || '';
+  const transition = resolveTransition(raw?.transition) || 'cut';
+  const label = String(raw?.label || '').trim().slice(0, 48) || `${camId.toUpperCase()} 컷`;
+  const markerId = raw?.markerId ? String(raw.markerId).slice(0, 64) : null;
+  const note = String(raw?.note || '').trim().slice(0, 80);
+  const id = String(raw?.id || `camcue_${idx + 1}_${Math.round(timeSec * 100)}`);
+  return { id, timeSec, camId, shotId, transition, label, markerId, note };
+}
+
+export function sortCameraCues(cues = []) {
+  return [...cues]
+    .map((c, idx) => normalizeCameraCue(c, idx))
+    .sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
+}
+
+export function defaultDemoCameraCues() {
+  return sortCameraCues([
+    { id: 'cc_demo_1', markerId: 'mk_demo_1', timeSec: 0, camId: 'cam1', shotId: 'wide', transition: 'cut', label: '전주 · 무대 전체 오픈', note: '메인 와이드 시작' },
+    { id: 'cc_demo_2', markerId: 'mk_demo_2', timeSec: 7.5, camId: 'cam2', shotId: 'piano', transition: 'mix', label: '피아노 도입 반주', note: '디졸브 전환' },
+    { id: 'cc_demo_3', markerId: 'mk_demo_3', timeSec: 14.0, camId: 'cam1', shotId: 'medium', transition: 'cut', label: '1절 합창 미디엄', note: '합창 전체 밸런스' },
+    { id: 'cc_demo_4', markerId: 'mk_demo_4', timeSec: 21.5, camId: 'cam3', shotId: 'closeup', transition: 'mix', label: '솔로 파트 클로즈업', note: '인물 집중' },
+    { id: 'cc_demo_5', markerId: 'mk_demo_5', timeSec: 29.0, camId: 'cam2', shotId: 'conductor', transition: 'cut', label: '지휘자 큐 · 전환', note: '지휘 사인 포착' },
+    { id: 'cc_demo_6', markerId: 'mk_demo_6', timeSec: 35.5, camId: 'cam1', shotId: 'bust', transition: 'mix', label: '클라이맥스 바스트', note: '센터 강조' },
+    { id: 'cc_demo_7', markerId: 'mk_demo_7', timeSec: 42.0, camId: 'cam1', shotId: 'wide', transition: 'mix', label: '엔딩 풀샷 여운', note: '마무리 전체 샷' },
+  ]);
+}
+
+export function upsertCameraCueAtTime(cameraCues = [], entry, { toleranceSec = 0.25 } = {}) {
+  const list = sortCameraCues(cameraCues);
+  const cand = normalizeCameraCue(entry, list.length);
+  const idx = list.findIndex((c) => (
+    (cand.markerId && c.markerId === cand.markerId)
+    || Math.abs(c.timeSec - cand.timeSec) <= toleranceSec
+  ));
+  if (idx >= 0) {
+    cand.id = entry?.id ? String(entry.id) : list[idx].id;
+    list[idx] = cand;
+  } else {
+    list.push(cand);
+  }
+  return sortCameraCues(list);
+}
+
+// ---------- 조명 큐시트 (독립 트랙) ----------
+
+export function normalizeLightingCue(raw, idx = 0) {
+  const parsedTime = parseTimecode(raw?.timeSec ?? raw?.time ?? 0);
+  const timeSec = parsedTime === null ? 0 : parsedTime;
+  const lightingPreset = resolveLightingPreset(raw?.lightingPreset ?? raw?.lighting ?? raw?.presetId) || 'rehearsal';
+  const rawHouse = raw?.houseLevel;
+  const rawHaze = raw?.haze;
+  const houseLevel = rawHouse !== null && rawHouse !== undefined && rawHouse !== '' && Number.isFinite(Number(rawHouse))
+    ? Math.max(0, Math.min(1.4, Number(rawHouse)))
+    : null;
+  const haze = rawHaze !== null && rawHaze !== undefined && rawHaze !== '' && Number.isFinite(Number(rawHaze))
+    ? Math.max(0, Math.min(1, Number(rawHaze)))
+    : null;
+  const label = String(raw?.label || '').trim().slice(0, 48) || `조명 · ${lightingPreset}`;
+  const markerId = raw?.markerId ? String(raw.markerId).slice(0, 64) : null;
+  const note = String(raw?.note || '').trim().slice(0, 80);
+  const id = String(raw?.id || `lightcue_${idx + 1}_${Math.round(timeSec * 100)}`);
+  return { id, timeSec, lightingPreset, houseLevel, haze, label, markerId, note };
+}
+
+export function sortLightingCues(cues = []) {
+  return [...cues]
+    .map((c, idx) => normalizeLightingCue(c, idx))
+    .sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
+}
+
+export function defaultDemoLightingCues() {
+  return sortLightingCues([
+    { id: 'lc_demo_1', markerId: 'mk_demo_1', timeSec: 0, lightingPreset: 'concert_warm', label: '전주 · 따뜻한 3200K 오픈', note: '기본 음악회 톤' },
+    { id: 'lc_demo_2', markerId: 'mk_demo_3', timeSec: 14.0, lightingPreset: 'broadcast', label: '1절 합창 · 5600K 표준 중계', note: '밝기 균형 확보' },
+    { id: 'lc_demo_3', markerId: 'mk_demo_4', timeSec: 21.5, lightingPreset: 'solo_focus', label: '솔로 파트 · 핀스팟 집중', note: '배경 어둡게 집중' },
+    { id: 'lc_demo_4', markerId: 'mk_demo_6', timeSec: 35.5, lightingPreset: 'dramatic', label: '클라이맥스 · 크로스 빔', note: '시안·앰버 드라마틱' },
+    { id: 'lc_demo_5', markerId: 'mk_demo_7', timeSec: 42.0, lightingPreset: 'concert_warm', label: '엔딩 · 따뜻한 마무리', note: '여운 조명 전환' },
+  ]);
+}
+
+export function upsertLightingCueAtTime(lightingCues = [], entry, { toleranceSec = 0.25 } = {}) {
+  const list = sortLightingCues(lightingCues);
+  const cand = normalizeLightingCue(entry, list.length);
+  const idx = list.findIndex((c) => (
+    (cand.markerId && c.markerId === cand.markerId)
+    || Math.abs(c.timeSec - cand.timeSec) <= toleranceSec
+  ));
+  if (idx >= 0) {
+    cand.id = entry?.id ? String(entry.id) : list[idx].id;
+    list[idx] = cand;
+  } else {
+    list.push(cand);
+  }
+  return sortLightingCues(list);
+}
+
+// ---------- 기점 마커 기반 카메라/조명 자동 배치 ----------
+
+const DEFAULT_SHOT_BY_CAM = { cam1: 'medium', cam2: 'bust', cam3: 'closeup' };
+
+export function inferCameraForMarker(marker, idx = 0, { prevCamId = null, mode = 'smart', total = 1 } = {}) {
+  const label = String(marker?.label || '').trim();
+  if (mode === 'cycle123') {
+    const camId = ['cam1', 'cam2', 'cam3'][idx % 3];
+    const shotId = idx === 0 ? 'wide' : DEFAULT_SHOT_BY_CAM[camId];
+    return { camId, shotId, transition: idx === 0 ? 'cut' : 'mix' };
+  }
+  if (mode === 'alternate12') {
+    const camId = idx % 2 === 0 ? 'cam1' : 'cam2';
+    return { camId, shotId: idx === 0 ? 'wide' : DEFAULT_SHOT_BY_CAM[camId], transition: 'cut' };
+  }
+  if (mode === 'alternate13') {
+    const camId = idx % 2 === 0 ? 'cam1' : 'cam3';
+    return { camId, shotId: idx === 0 ? 'wide' : DEFAULT_SHOT_BY_CAM[camId], transition: idx % 2 === 0 ? 'cut' : 'mix' };
+  }
+
+  // smart: 기점 라벨 의미 분석 + 직전 카메라와 겹치지 않도록 순환
+  if (/피아노|반주|건반/.test(label)) {
+    return { camId: 'cam2', shotId: 'piano', transition: 'mix' };
+  }
+  if (/지휘|사인|전환/.test(label)) {
+    return { camId: 'cam2', shotId: 'conductor', transition: 'cut' };
+  }
+  if (/솔로|독창|클로즈|독주/.test(label)) {
+    return { camId: 'cam3', shotId: 'closeup', transition: 'mix' };
+  }
+  if (/전주|오프닝|엔딩|마무리|아웃트로|전체|풀샷/.test(label)) {
+    return { camId: 'cam1', shotId: 'wide', transition: idx === 0 ? 'cut' : 'mix' };
+  }
+  if (/클라이맥스|후렴|코러스|절정/.test(label)) {
+    return { camId: 'cam1', shotId: 'bust', transition: 'mix' };
+  }
+  if (/합창|1절|2절|벌스/.test(label)) {
+    return { camId: 'cam1', shotId: 'medium', transition: 'cut' };
+  }
+
+  if (idx === 0) return { camId: 'cam1', shotId: 'wide', transition: 'cut' };
+  if (total >= 3 && idx === total - 1) return { camId: 'cam1', shotId: 'wide', transition: 'mix' };
+
+  const ring = ['cam1', 'cam2', 'cam3'];
+  let camId = ring[idx % ring.length];
+  if (prevCamId && camId === prevCamId) {
+    camId = ring[(ring.indexOf(camId) + 1) % ring.length];
+  }
+  return { camId, shotId: DEFAULT_SHOT_BY_CAM[camId] || 'medium', transition: camId === 'cam1' ? 'cut' : 'mix' };
+}
+
+export function autoAssignCamerasToMarkers(
+  markers = [],
+  existingCameraCues = [],
+  { mode = 'smart', overwrite = false, toleranceSec = 0.25 } = {},
+) {
+  const sortedMarkers = sortMarkers(markers);
+  const existing = sortCameraCues(existingCameraCues);
+  const nextCues = [];
+
+  if (!overwrite) {
+    // 마커와 무관한 수동 카메라 큐 보존
+    for (const c of existing) {
+      const tied = sortedMarkers.some(
+        (m) => c.markerId === m.id || Math.abs(c.timeSec - m.timeSec) <= toleranceSec,
+      );
+      if (!tied) nextCues.push(c);
+    }
+  }
+
+  let prevCamId = null;
+  for (let i = 0; i < sortedMarkers.length; i++) {
+    const m = sortedMarkers[i];
+    const match = existing.find(
+      (c) => c.markerId === m.id || Math.abs(c.timeSec - m.timeSec) <= toleranceSec,
+    );
+    if (match && !overwrite) {
+      const kept = { ...match, markerId: m.id };
+      nextCues.push(kept);
+      prevCamId = kept.camId;
+    } else {
+      const pick = inferCameraForMarker(m, i, { prevCamId, mode, total: sortedMarkers.length });
+      nextCues.push(normalizeCameraCue({
+        id: match?.id || `cc_mk_${m.id}`,
+        markerId: m.id,
+        timeSec: m.timeSec,
+        camId: pick.camId,
+        shotId: pick.shotId,
+        transition: pick.transition,
+        label: m.label,
+        note: '기점 자동 배치',
+      }, i));
+      prevCamId = pick.camId;
+    }
+  }
+
+  return sortCameraCues(nextCues);
+}
+
+function inferLightingForMarker(marker, idx = 0, prevPreset = null) {
+  const label = String(marker?.label || '').trim();
+  if (/솔로|독창|클로즈|독주/.test(label)) return 'solo_focus';
+  if (/클라이맥스|후렴|코러스|절정/.test(label)) return 'dramatic';
+  if (/전주|오프닝|피아노|반주|엔딩|마무리|아웃트로|따뜻/.test(label)) return 'concert_warm';
+  if (/합창|1절|2절|벌스|지휘|중계/.test(label)) return 'broadcast';
+  return prevPreset || (idx === 0 ? 'concert_warm' : null);
+}
+
+export function autoAssignLightingToMarkers(
+  markers = [],
+  existingLightingCues = [],
+  { overwrite = false, toleranceSec = 0.25 } = {},
+) {
+  const sortedMarkers = sortMarkers(markers);
+  const existing = sortLightingCues(existingLightingCues);
+  const nextCues = [];
+
+  if (!overwrite) {
+    for (const c of existing) {
+      const tied = sortedMarkers.some(
+        (m) => c.markerId === m.id || Math.abs(c.timeSec - m.timeSec) <= toleranceSec,
+      );
+      if (!tied) nextCues.push(c);
+    }
+  }
+
+  let prevPreset = null;
+  for (let i = 0; i < sortedMarkers.length; i++) {
+    const m = sortedMarkers[i];
+    const match = existing.find(
+      (c) => c.markerId === m.id || Math.abs(c.timeSec - m.timeSec) <= toleranceSec,
+    );
+    if (match && !overwrite) {
+      const kept = { ...match, markerId: m.id };
+      nextCues.push(kept);
+      prevPreset = kept.lightingPreset;
+    } else {
+      const preset = inferLightingForMarker(m, i, prevPreset);
+      if (preset && (i === 0 || preset !== prevPreset)) {
+        nextCues.push(normalizeLightingCue({
+          id: match?.id || `lc_mk_${m.id}`,
+          markerId: m.id,
+          timeSec: m.timeSec,
+          lightingPreset: preset,
+          label: m.label,
+          note: '기점 자동 배치',
+        }, i));
+        prevPreset = preset;
+      }
+    }
+  }
+
+  return sortLightingCues(nextCues);
+}
+
+export function splitLegacyCueSheet(legacyCues = []) {
+  const cues = sortCues(legacyCues);
+  const markers = [];
+  const cameraCues = [];
+  const lightingCues = [];
+  let prevPreset = '';
+
+  cues.forEach((c, idx) => {
+    const markerId = `mk_legacy_${idx + 1}`;
+    markers.push(normalizeMarker({
+      id: markerId,
+      timeSec: c.timeSec,
+      label: c.label || `기점 ${idx + 1}`,
+    }, idx));
+    cameraCues.push(normalizeCameraCue({
+      id: c.id || `cc_legacy_${idx + 1}`,
+      markerId,
+      timeSec: c.timeSec,
+      camId: c.camId,
+      shotId: c.shotId,
+      transition: c.transition,
+      label: c.label,
+      note: c.note,
+    }, idx));
+    if (c.lightingPreset && c.lightingPreset !== prevPreset) {
+      lightingCues.push(normalizeLightingCue({
+        id: `lc_legacy_${idx + 1}`,
+        markerId,
+        timeSec: c.timeSec,
+        lightingPreset: c.lightingPreset,
+        label: c.label,
+        note: c.note,
+      }, lightingCues.length));
+      prevPreset = c.lightingPreset;
+    }
+  });
+
+  return {
+    markers: sortMarkers(markers),
+    cameraCues: sortCameraCues(cameraCues),
+    lightingCues: sortLightingCues(lightingCues),
+  };
+}
+
 function splitCsvLine(line, sep) {
   if (sep !== ',') return line.split(sep).map((s) => s.trim());
   const out = [];
@@ -244,6 +588,201 @@ export function exportCueSheetCsv(cues = []) {
     c.shotId || '',
     c.lightingPreset || '',
     c.transition || 'cut',
+    c.label || '',
+    c.note || '',
+  ].map(csvCell).join(','));
+  return [header, ...rows].join('\n');
+}
+
+export function parseCameraCueText(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return { cues: [], errors: [] };
+
+  if (txt.startsWith('[') || txt.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(txt);
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.cameraCues)
+        ? parsed.cameraCues
+        : Array.isArray(parsed?.cues)
+        ? parsed.cues
+        : null;
+      if (!arr) return { cues: [], errors: ['JSON에 cameraCues 배열이 없습니다.'] };
+      return { cues: sortCameraCues(arr), errors: [] };
+    } catch (e) {
+      return { cues: [], errors: ['JSON 파싱 오류: ' + e.message] };
+    }
+  }
+
+  const lines = txt.split(/\r?\n/);
+  const cues = [];
+  const errors = [];
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li].trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+
+    const sep = line.includes('\t') ? '\t' : line.includes('|') ? '|' : ',';
+    const cols = splitCsvLine(line, sep);
+    if (!cols.length) continue;
+
+    const firstNorm = normToken(cols[0]);
+    if (li === 0 || ['time', 'timecode', '시간', '타임코드'].includes(firstNorm)) {
+      if (parseTimecode(cols[0]) === null) continue;
+    }
+
+    const timeSec = parseTimecode(cols[0]);
+    if (timeSec === null) {
+      errors.push(`${li + 1}번째 줄 시간 형식 오류: "${cols[0]}"`);
+      continue;
+    }
+
+    let camId = null;
+    let shotId = '';
+    let ignoredLighting = '';
+    let transition = 'cut';
+    const freeTexts = [];
+
+    for (let i = 1; i < cols.length; i++) {
+      const tok = cols[i];
+      if (!tok) continue;
+      if (!camId) {
+        const c = resolveCamId(tok);
+        if (c) { camId = c; continue; }
+      }
+      if (!shotId) {
+        const s = resolveShotId(tok);
+        if (s) { shotId = s; continue; }
+      }
+      if (!ignoredLighting) {
+        const l = resolveLightingPreset(tok);
+        if (l) { ignoredLighting = l; continue; }
+      }
+      const tr = resolveTransition(tok);
+      if (tr) { transition = tr; continue; }
+      freeTexts.push(tok);
+    }
+
+    cues.push(normalizeCameraCue({
+      timeSec,
+      camId: camId || 'cam1',
+      shotId,
+      transition,
+      label: freeTexts[0] || '',
+      note: freeTexts.slice(1).join(' · '),
+    }, cues.length));
+  }
+
+  return { cues: sortCameraCues(cues), errors };
+}
+
+export function exportCameraCueCsv(cameraCues = []) {
+  const header = 'time,cam,shot,transition,label,note';
+  const rows = sortCameraCues(cameraCues).map((c) => [
+    formatTimecode(c.timeSec, { showTenths: true }),
+    c.camId,
+    c.shotId || '',
+    c.transition || 'cut',
+    c.label || '',
+    c.note || '',
+  ].map(csvCell).join(','));
+  return [header, ...rows].join('\n');
+}
+
+export function parseLightingCueText(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return { cues: [], errors: [] };
+
+  if (txt.startsWith('[') || txt.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(txt);
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.lightingCues)
+        ? parsed.lightingCues
+        : Array.isArray(parsed?.cues)
+        ? parsed.cues
+        : null;
+      if (!arr) return { cues: [], errors: ['JSON에 lightingCues 배열이 없습니다.'] };
+      return { cues: sortLightingCues(arr), errors: [] };
+    } catch (e) {
+      return { cues: [], errors: ['JSON 파싱 오류: ' + e.message] };
+    }
+  }
+
+  const lines = txt.split(/\r?\n/);
+  const cues = [];
+  const errors = [];
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li].trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+
+    const sep = line.includes('\t') ? '\t' : line.includes('|') ? '|' : ',';
+    const cols = splitCsvLine(line, sep);
+    if (!cols.length) continue;
+
+    const firstNorm = normToken(cols[0]);
+    if (li === 0 || ['time', 'timecode', '시간', '타임코드'].includes(firstNorm)) {
+      if (parseTimecode(cols[0]) === null) continue;
+    }
+
+    const timeSec = parseTimecode(cols[0]);
+    if (timeSec === null) {
+      errors.push(`${li + 1}번째 줄 시간 형식 오류: "${cols[0]}"`);
+      continue;
+    }
+
+    let lightingPreset = null;
+    let ignoredCam = null;
+    let ignoredShot = null;
+    let ignoredTr = null;
+    const freeTexts = [];
+
+    for (let i = 1; i < cols.length; i++) {
+      const tok = cols[i];
+      if (!tok) continue;
+      if (!lightingPreset) {
+        const l = resolveLightingPreset(tok);
+        if (l) { lightingPreset = l; continue; }
+      }
+      if (!ignoredCam) {
+        const c = resolveCamId(tok);
+        if (c) { ignoredCam = c; continue; }
+      }
+      if (!ignoredShot) {
+        const s = resolveShotId(tok);
+        if (s) { ignoredShot = s; continue; }
+      }
+      if (!ignoredTr) {
+        const tr = resolveTransition(tok);
+        if (tr) { ignoredTr = tr; continue; }
+      }
+      freeTexts.push(tok);
+    }
+
+    if (!lightingPreset) {
+      errors.push(`${li + 1}번째 줄 조명 프리셋 인식 실패`);
+      continue;
+    }
+
+    cues.push(normalizeLightingCue({
+      timeSec,
+      lightingPreset,
+      label: freeTexts[0] || '',
+      note: freeTexts.slice(1).join(' · '),
+    }, cues.length));
+  }
+
+  return { cues: sortLightingCues(cues), errors };
+}
+
+export function exportLightingCueCsv(lightingCues = []) {
+  const header = 'time,lighting,label,note';
+  const rows = sortLightingCues(lightingCues).map((c) => [
+    formatTimecode(c.timeSec, { showTenths: true }),
+    c.lightingPreset || 'rehearsal',
     c.label || '',
     c.note || '',
   ].map(csvCell).join(','));
