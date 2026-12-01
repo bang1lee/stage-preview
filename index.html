@@ -45,6 +45,7 @@ button:hover{border-color:var(--muted)}
 button.sm{padding:2px 8px;min-width:28px}
 button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button.primary{background:var(--ink);color:var(--panel);border-color:var(--ink);font-weight:600}
+button:disabled{opacity:.4;cursor:not-allowed}
 .total{margin-top:8px;font-weight:800;font-size:17px}
 .grid{display:flex;flex-wrap:wrap;gap:6px}
 .form-btn{display:flex;flex-direction:column;align-items:center;min-width:62px;padding:6px 6px}
@@ -98,6 +99,10 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 .tour-step{font-size:12px;color:var(--muted);font-weight:600}
 .tour-btns{display:flex;gap:6px;align-items:center}
 .tour-btns .sp{flex:1}
+.team-card{max-width:460px}
+.team-row{margin:0 0 6px}
+.radio{display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:14px}
+#teamSelect{max-width:100%;min-width:200px}
 @media (max-width: 760px){
   #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
   #view,#panel{min-width:0}
@@ -124,6 +129,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
   <aside id="panel">
     <h1>무대 미리보기</h1>
     <p class="sub">12/25 크리스마스 특별 음악회 · 우리 팀이 서는 모습</p>
+    <div class="row team-row"><span id="teamLabel" class="pill"></span><button class="sm" id="changeTeam">팀 바꾸기</button></div>
     <div class="row" id="helpBtns"><button id="openHelp">도움말</button><button id="openTour">튜토리얼 다시 보기</button></div>
     <p class="hint intro">우리 팀 인원과 배치를 넣으면 계단에 서는 모습을 3D로 미리 볼 수 있어요. 객석에서 얼굴이 가려지는 사람이 없도록 자동으로 세워 줘요.</p>
 
@@ -275,6 +281,25 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
   </div>
 </div>
 
+<div id="teamModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="teamTitle" hidden>
+  <div class="modal-card team-card">
+    <div class="modal-head"><h2 id="teamTitle">어느 팀인가요?</h2></div>
+    <div class="modal-body">
+      <p>시작하기 전에 팀을 골라 주세요.</p>
+      <div class="row"><label>순서</label>
+        <label class="radio"><input type="radio" name="tpart" value="1부" checked> 1부 (주일학교)</label>
+        <label class="radio"><input type="radio" name="tpart" value="2부"> 2부 (각 회·단체)</label>
+      </div>
+      <div class="row" id="teamPickRow"><label>팀</label><select id="teamSelect"></select></div>
+      <div class="row" id="teamTypeRow"><label>팀 이름</label><input type="text" id="teamInput" maxlength="40" placeholder="예: ○○교회"></div>
+      <label class="toggle" id="teamLoadRow"><input type="checkbox" id="teamLoad" checked> 설문에 적은 배치·합창 형태 불러오기</label>
+      <p class="hint" id="teamMsg"></p>
+      <p class="hint">이 화면에서 고른 배치·인원 같은 사용 기록(팀 이름 포함)은 방송 준비에 참고로 쓰여요. 사람 이름은 보내지 않아요.</p>
+      <div class="row"><button class="primary" id="teamGo" disabled>시작하기</button></div>
+    </div>
+  </div>
+</div>
+
 <div id="tour" hidden>
   <div id="tourSpot"></div>
   <div id="tourCard" role="dialog" aria-live="polite">
@@ -330,12 +355,52 @@ function load() {
   return false;
 }
 
-// 사용 기록 (2단계에서 Apps Script 주소 연결)
-const LOG_URL = '';
+// ---------- 팀·사용 기록 ----------
+// APP_URL: Apps Script 웹앱 주소(…/exec). 비어 있으면 팀 목록 없이 직접 입력, 기록은 보내지 않음.
+const APP_URL = '';
+const TEAM_KEY = 'stage-sim-team-v1';
+let team = null; // { name, part }
+try { team = JSON.parse(localStorage.getItem(TEAM_KEY) || 'null'); } catch (e) {}
+const SESSION = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const T0 = Date.now();
+let logQueue = [];
+// 이름은 절대 넣지 않음: 고른 값·개수·횟수만
 function track(type, data = {}) {
-  if (!LOG_URL) return;
-  try { navigator.sendBeacon(LOG_URL, JSON.stringify({ type, data, t: Date.now() })); } catch (e) {}
+  logQueue.push({ type, data: { ...data, sec: Math.round((Date.now() - T0) / 1000) } });
+  if (logQueue.length > 60) flushLog();
 }
+function flushLog(final = false) {
+  if (!APP_URL || !team || !logQueue.length) return;
+  const body = JSON.stringify({
+    session: SESSION, team: team.name, part: team.part,
+    device: matchMedia('(max-width: 760px)').matches ? '휴대폰' : 'PC',
+    screen: `${innerWidth}x${innerHeight}`, events: logQueue.splice(0, 200),
+  });
+  try {
+    if (final || !window.fetch) navigator.sendBeacon(APP_URL, body);
+    else fetch(APP_URL, { method: 'POST', body, mode: 'no-cors', keepalive: true }).catch(() => {});
+  } catch (e) {}
+}
+setInterval(() => flushLog(), 20000);
+// 지금 상태 요약 (팀이 무엇을 원하는지 보기 위한 것, 이름 없음)
+let lastSnap = '';
+function snapshot() {
+  const cnt = {};
+  for (const p of state.people) { const k = `${p.preset}${p.gender}`; cnt[k] = (cnt[k] || 0) + 1; }
+  const inst = {};
+  for (const it of state.instruments || []) inst[it.type] = (inst[it.type] || 0) + 1;
+  const snap = {
+    n: state.people.length, formation: state.formation, choir: state.choir, centerMode: state.centerMode, kidsFront: state.kidsFront,
+    people: cnt, inst, pinned: state.people.filter((p) => p.pinned).length, moved: state.people.filter((p) => p.manual).length,
+    hidden: hiddenCount.full, partly: hiddenCount.part,
+    conductorOffStage: state.conductor.z > CFG.FLOOR_D,
+  };
+  const key = JSON.stringify(snap);
+  if (key !== lastSnap) { lastSnap = key; track('state', snap); }
+}
+setInterval(snapshot, 60000);
+addEventListener('pagehide', () => { snapshot(); flushLog(true); });
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { snapshot(); flushLog(true); } });
 
 // ---------- 3D 기본 ----------
 const view = document.getElementById('view');
@@ -1570,7 +1635,76 @@ $('help').addEventListener('click', (e) => { if (e.target === $('help')) $('help
 // 처음 온 사람에게는 자동으로 (주소에 tour=0이면 안 함)
 let tourSeen = false;
 try { tourSeen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
-if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
+let teamList = null; // 설문 응답에서 온 팀 목록
+async function loadTeams() {
+  if (!APP_URL) return [];
+  try {
+    const r = await fetch(APP_URL + '?action=teams');
+    const j = await r.json();
+    return Array.isArray(j.teams) ? j.teams : [];
+  } catch (e) { return []; }
+}
+const OTHER = '__other__';
+function renderTeamPicker() {
+  const part = document.querySelector('input[name=tpart]:checked').value;
+  const list = (teamList || []).filter((t) => t.part === part);
+  const sel = $('teamSelect');
+  sel.innerHTML = '';
+  const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+  add('', list.length ? '팀을 고르세요' : (teamList === null ? '목록을 불러오는 중…' : '목록이 없어요 — 아래에서 직접 입력'));
+  list.forEach((t, i) => add(String(i), t.name));
+  add(OTHER, '목록에 없어요 (직접 입력)');
+  if (!list.length && teamList !== null) sel.value = OTHER;
+  updateTeamForm();
+}
+function updateTeamForm() {
+  const v = $('teamSelect').value;
+  const typing = v === OTHER;
+  $('teamTypeRow').style.display = typing ? '' : 'none';
+  const part = document.querySelector('input[name=tpart]:checked').value;
+  const t = !typing && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
+  $('teamLoadRow').style.display = t && (t.formation || t.choir) ? '' : 'none';
+  $('teamMsg').textContent = t ? `설문 응답: ${t.total ? t.total + '명 · ' : ''}${t.formation ? t.formation + ' 배치 · ' : ''}${t.choir && CHOIRS[t.choir] ? CHOIRS[t.choir].name : ''}`.replace(/ · $/, '') : '';
+  $('teamGo').disabled = typing ? !$('teamInput').value.trim() : !t;
+}
+function openTeamModal() {
+  $('teamModal').hidden = false;
+  if (team) { const r = document.querySelector(`input[name=tpart][value="${team.part}"]`); if (r) r.checked = true; }
+  renderTeamPicker();
+  if (teamList === null) loadTeams().then((l) => { teamList = l; renderTeamPicker(); });
+}
+document.querySelectorAll('input[name=tpart]').forEach((r) => r.addEventListener('change', renderTeamPicker));
+$('teamSelect').addEventListener('change', updateTeamForm);
+$('teamInput').addEventListener('input', updateTeamForm);
+$('teamGo').addEventListener('click', () => {
+  const part = document.querySelector('input[name=tpart]:checked').value;
+  const v = $('teamSelect').value;
+  const t = v !== OTHER && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
+  const prev = team && team.name;
+  team = { name: t ? t.name : $('teamInput').value.trim().slice(0, 40), part };
+  try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (e) {}
+  $('teamModal').hidden = true;
+  renderTeamLabel();
+  if (t && $('teamLoad').checked) {
+    if (FORMATIONS[t.formation]) state.formation = t.formation;
+    if (CHOIRS[t.choir]) { state.choir = t.choir; assignParts(state.people, state.choir, true); state.people.forEach(rebuildPerson); }
+    doArrange();
+  }
+  track('team', { fromList: !!t, loaded: !!(t && $('teamLoad').checked), changed: !!prev, surveyTotal: t ? t.total : null });
+  flushLog();
+  startTourIfNew();
+});
+$('changeTeam').addEventListener('click', openTeamModal);
+function renderTeamLabel() { $('teamLabel').textContent = team ? `${team.part} · ${team.name}` : '팀을 골라 주세요'; }
+function startTourIfNew() {
+  let seen = false;
+  try { seen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
+  if (!seen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 400);
+}
+renderTeamLabel();
+// 팀을 아직 안 골랐으면 먼저 팀 고르기 (팀 고르기는 꼭 해야 함). 주소에 team=0이면 건너뜀(확인용)
+if (!team && query.get('team') !== '0') setTimeout(openTeamModal, 300);
+else if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
 if (query.get('tour') === '1') setTimeout(() => tourShow(+(query.get('step') || 0)), 700);
 if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
 requestAnimationFrame(loop);
