@@ -35,10 +35,11 @@ section h2{font-size:15px;margin:0 0 10px;font-weight:800}
 .hint{color:var(--muted);font-size:12.5px;margin:6px 0 0;line-height:1.5}
 table.comp{width:100%;border-collapse:collapse}
 table.comp td{padding:4px 0}
-table.comp td.name{font-weight:600}
-.stepper{display:inline-flex;align-items:center;gap:4px}
+table.comp td.name{font-weight:600;white-space:nowrap;font-size:14px}
+.stepper{display:inline-flex;align-items:center;gap:3px}
 .stepper span.g{color:var(--muted);font-size:12px;width:16px;text-align:right}
-.stepper b{min-width:24px;text-align:center;font-variant-numeric:tabular-nums}
+.stepper input.cnt{width:38px;text-align:center;font-weight:800;padding:3px 2px;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+.stepper input.cnt::-webkit-outer-spin-button,.stepper input.cnt::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:var(--chip);border-radius:8px;padding:6px 10px}
 button:hover{border-color:var(--muted)}
 button.sm{padding:2px 8px;min-width:28px}
@@ -83,7 +84,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
   table.comp td.name{font-size:13px;white-space:nowrap}
   .stepper{gap:2px}
   .stepper span.g{width:14px}
-  .stepper b{min-width:20px}
+  .stepper input.cnt{width:38px}
   button.sm{min-width:26px;padding:2px 4px}
 }
 </style>
@@ -154,7 +155,9 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
       <label class="toggle"><input type="checkbox" id="tHeight"> 머리 위에 키 표시</label>
       <label class="toggle"><input type="checkbox" id="tLabels" checked> 칸·단 번호 표시</label>
       <label class="toggle"><input type="checkbox" id="tConductor" checked> 지휘자 표시</label>
+      <label class="toggle"><input type="checkbox" id="tGrid"> 서는 자리(점) 항상 표시</label>
       <label class="toggle"><input type="checkbox" id="tMulti"> 여러 명 선택</label>
+      <p class="hint">마우스: 끌어서 돌리기 · 휠로 확대 · 오른쪽 버튼으로 끌어 옮기기<br>키보드: W·A·S·D 앞뒤좌우 · Q·E 아래·위 · Shift 빠르게</p>
     </section>
 
     <section>
@@ -183,6 +186,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
+  gridPoints, snapToGrid, gridKeyOf,
 } from './core.js';
 
 // ---------- 상태 ----------
@@ -192,7 +196,7 @@ const DEFAULT = () => ({
   conductor: { x: 0, z: CFG.FLOOR_D - 1.2 },
 });
 let state = DEFAULT();
-const ui = { hidden: true, heights: false, labels: true, conductor: true, multi: false };
+const ui = { hidden: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
 const selected = new Set();
 let lastWarnings = [];
 
@@ -388,7 +392,7 @@ function noise(g, w, h, amount, alpha) {
     g.fillStyle = grd; g.fillRect(0, 0, w, h);
   });
   ceilMap.repeat.set(1, 14);
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(48, 50), new THREE.MeshStandardMaterial({ map: ceilMap, roughness: 1, side: THREE.DoubleSide }));
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(48, 50), new THREE.MeshStandardMaterial({ map: ceilMap, roughness: 1 })); // 아래쪽 면만 보임 → 위에서 보기 때 가리지 않음
   ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 11 - CFG.STAGE_H, CFG.FLOOR_D + 18); scene.add(ceil);
 
   // 사회자 단상 (투명 아크릴, 7칸 바닥)
@@ -447,6 +451,23 @@ function buildPiano() {
   const lbl = flatLabel('피아노', 1.2, 0.5, { color: '#5a5149' });
   lbl.position.set(x0 + 1.2, 0.006, z + w / 2 + 0.45); labels.add(lbl);
 }
+
+// 서는 자리(바둑판 점): 끄는 동안, 또는 '항상 표시'일 때 보임
+const GRID_PTS = gridPoints();
+const gridMesh = new THREE.InstancedMesh(
+  new THREE.CircleGeometry(0.07, 16),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false }),
+  GRID_PTS.length);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), one = new THREE.Vector3(1, 1, 1);
+  GRID_PTS.forEach((p, i) => {
+    gridMesh.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, tierTop(p.t) + 0.006, p.z), q, one));
+    gridMesh.setColorAt(i, new THREE.Color(p.x === 0 && p.t === 1 ? 0xd23b3b : 0x6b625a));
+  });
+}
+gridMesh.visible = false; gridMesh.renderOrder = 2;
+scene.add(gridMesh);
+function showGrid(dragging) { gridMesh.visible = dragging || ui.grid; }
 
 function updateArea() {
   areaGroup.clear();
@@ -634,7 +655,7 @@ function renderPanel() {
   const cnt = (k, g) => state.people.filter((p) => p.preset === k && p.gender === g).length;
   $('comp').innerHTML = PRESETS.map((pr) => `<tr><td class="name">${pr.name}</td>
     ${['F', 'M'].map((g) => `<td><span class="stepper"><span class="g">${g === 'F' ? '여' : '남'}</span>
-      <button class="sm" data-add="${pr.key}:${g}:-1">−</button><b>${cnt(pr.key, g)}</b><button class="sm" data-add="${pr.key}:${g}:1">+</button></span></td>`).join('')}</tr>`).join('');
+      <button class="sm" data-add="${pr.key}:${g}:-1">−</button><input type="number" class="cnt" min="0" max="120" inputmode="numeric" data-cnt="${pr.key}:${g}" value="${cnt(pr.key, g)}" aria-label="${pr.name} ${g === 'F' ? '여' : '남'} 인원"><button class="sm" data-add="${pr.key}:${g}:1">+</button></span></td>`).join('')}</tr>`).join('');
   const n = state.people.length;
   $('total').textContent = `총 ${n}명`;
 
@@ -740,6 +761,27 @@ $('panel').addEventListener('click', (e) => {
     selected.clear(); seedDefault(); syncAll(); doArrange();
   }
 });
+// 인원 숫자 직접 입력
+$('comp').addEventListener('change', (e) => {
+  const inp = e.target.closest('input.cnt'); if (!inp) return;
+  const [k, g] = inp.dataset.cnt.split(':');
+  const cur = state.people.filter((p) => p.preset === k && p.gender === g);
+  const others = state.people.length - cur.length;
+  let want = Math.round(+inp.value);
+  if (!Number.isFinite(want) || want < 0) want = 0;
+  want = Math.min(want, 120 - others);
+  if (want > cur.length) for (let i = cur.length; i < want; i++) addPerson(k, g);
+  else if (want < cur.length) {
+    const drop = new Set(cur.sort((a, b) => b.id - a.id).slice(0, cur.length - want).map((p) => p.id));
+    state.people = state.people.filter((p) => !drop.has(p.id));
+    drop.forEach((id) => selected.delete(id));
+  }
+  assignParts(state.people, state.choir);
+  syncAll(); doArrange();
+  track('people', { n: state.people.length, typed: true });
+});
+$('comp').addEventListener('focusin', (e) => { if (e.target.matches('input.cnt')) e.target.select(); });
+$('hInput').addEventListener('focus', (e) => e.target.select());
 $('hInput').addEventListener('change', (e) => {
   const v = Math.round(+e.target.value);
   if (v >= 80 && v <= 210) editSelected((p) => { p.height = v; });
@@ -753,11 +795,12 @@ function editSelected(fn) {
   scheduleVisibility(); renderPanel(); save();
   track('edit', { n: selected.size });
 }
-const toggles = { tHidden: 'hidden', tHeight: 'heights', tLabels: 'labels', tConductor: 'conductor', tMulti: 'multi' };
+const toggles = { tHidden: 'hidden', tHeight: 'heights', tLabels: 'labels', tConductor: 'conductor', tMulti: 'multi', tGrid: 'grid' };
 for (const [id, key] of Object.entries(toggles)) {
   $(id).addEventListener('change', (e) => {
     ui[key] = e.target.checked;
     labels.visible = ui.labels;
+    showGrid(false);
     state.people.forEach(placePerson); placeConductor();
     checkVisibility();
   });
@@ -805,7 +848,7 @@ function clampPos(o) {
 }
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   const hit = pick(ev, personMeshes());
-  down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null };
+  down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null, raw: null };
   if (down.pid != null) {
     controls.enabled = false;
     if (down.pid !== 'cond') {
@@ -821,14 +864,26 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     if (!down.dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) {
       down.dragging = true;
       if (down.pid !== 'cond' && down.toggled && !selected.has(down.pid)) selected.add(down.pid);
+      showGrid(true);
     }
     if (!down.dragging) return;
     const hit = pick(ev, walkable); if (!hit) return;
     if (down.last) {
       const dx = hit.point.x - down.last.x, dz = hit.point.z - down.last.z;
-      const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
-      movers.forEach((m) => { m.x += dx; m.z += dz; clampPos(m); m.manual = true; });
-      if (down.pid === 'cond') placeConductor(); else movers.forEach(placePerson);
+      if (down.pid === 'cond') {
+        const c = state.conductor; c.x += dx; c.z += dz; clampPos(c); placeConductor();
+      } else {
+        // 끈 위치(raw)는 자유롭게 움직이고, 보이는 위치는 가장 가까운 빈 자리에 붙임
+        const movers = state.people.filter((p) => selected.has(p.id)).sort((a, b) => a.tier - b.tier || a.x - b.x);
+        if (!down.raw) down.raw = new Map(movers.map((m) => [m.id, { x: m.x, z: m.z }]));
+        const taken = state.people.filter((p) => !selected.has(p.id) && p.z < 0).map((p) => gridKeyOf(p.x, p.tier));
+        const raws = movers.map((m) => { const r = down.raw.get(m.id); r.x += dx; r.z += dz; clampPos(r); return r; });
+        snapToGrid(raws, taken).forEach((s, i) => {
+          const m = movers[i];
+          m.x = s.x; m.z = s.z; if (s.tier) m.tier = s.tier; m.manual = true;
+          placePerson(m);
+        });
+      }
     }
     down.last = hit.point.clone();
     $('tip').style.display = 'none';
@@ -855,10 +910,7 @@ window.addEventListener('pointerup', (ev) => {
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5;
   if (down.dragging) {
     const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
-    movers.forEach((m) => {
-      if (m.z < 0) { const t = Math.min(CFG.NTIER, Math.max(1, Math.ceil(-m.z / CFG.TIER_D))); m.z = tierZ(t); m.tier = t; }
-    });
-    if (down.pid === 'cond') placeConductor(); else movers.forEach(placePerson);
+    showGrid(false);
     scheduleVisibility(); save();
     track('drag', { n: movers.length, cond: down.pid === 'cond' });
   } else if (down.pid == null && !moved && ev.target === renderer.domElement && !(ev.shiftKey || ui.multi)) {
@@ -876,7 +928,47 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+// WASD 카메라 이동 (Q/E 아래·위, Shift 빠르게). 입력칸에 쓰는 중이면 무시
+const keys = new Set();
+const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'); };
+window.addEventListener('keydown', (e) => {
+  if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if ('wasdqe'.includes(k) && k.length === 1) { keys.add(k); e.preventDefault(); }
+  if (e.key === 'Shift') keys.add('shift');
+});
+window.addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); if (e.key === 'Shift') keys.delete('shift'); });
+window.addEventListener('blur', () => keys.clear());
+let lastT = performance.now(), movedByKeys = false;
+const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3();
+function keyMove(dt) {
+  if (!keys.size || (keys.size === 1 && keys.has('shift'))) {
+    if (movedByKeys) { movedByKeys = false; track('keys'); }
+    return;
+  }
+  camera.getWorldDirection(fwd); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
+  fwd.normalize();
+  right.crossVectors(fwd, camera.up).normalize();
+  mv.set(0, 0, 0);
+  if (keys.has('w')) mv.add(fwd);
+  if (keys.has('s')) mv.sub(fwd);
+  if (keys.has('d')) mv.add(right);
+  if (keys.has('a')) mv.sub(right);
+  if (keys.has('e')) mv.y += 1;
+  if (keys.has('q')) mv.y -= 1;
+  if (mv.lengthSq() === 0) return;
+  mv.normalize().multiplyScalar((keys.has('shift') ? 14 : 5) * dt);
+  // 바닥 아래로 내려가지 않게
+  if (camera.position.y + mv.y < -CFG.STAGE_H + 0.4) mv.y = -CFG.STAGE_H + 0.4 - camera.position.y;
+  camera.position.add(mv); controls.target.add(mv);
+  tween = null; movedByKeys = true;
+  document.querySelectorAll('#views button').forEach((b) => b.classList.remove('on'));
+}
+
 function loop(now) {
+  const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  keyMove(dt);
   if (tween) {
     const k = Math.min(1, (now - tween.t0) / 700), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
     camera.position.lerpVectors(tween.from.pos, tween.to.pos, e);
@@ -907,6 +999,7 @@ function fromQuery() {
 const query = new URLSearchParams(location.search);
 if (!fromQuery() && !load()) seedDefault();
 if (query.get('h') === '1') { ui.heights = true; $('tHeight').checked = true; }
+if (query.get('grid') === '1') { ui.grid = true; $('tGrid').checked = true; showGrid(false); }
 resize();
 goView(VIEWS[query.get('view')] ? query.get('view') : 'front', true);
 syncAll();

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats } from '../core.js';
+import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints } from '../core.js';
 
 function team(spec) {
   // spec: [[presetKey, gender, count], ...]
@@ -70,11 +70,30 @@ for (const [k, f] of Object.entries(FORMATIONS)) {
   const n = f.range[1];
   const ppl = team([['k4', 'F', Math.ceil(n / 2)], ['k4', 'M', Math.floor(n / 2)]]);
   assignParts(ppl, 'p4');
-  arrange(ppl, k, 'p4');
+  const r = arrange(ppl, k, 'p4');
   const half = ((f.cols[1] - f.cols[0] + 1) * 2.45) / 2;
-  assert.ok(ppl.every((p) => Math.abs(p.x) < half), `${k} 폭`);
+  const over = r.warnings.some((w) => w.includes('좁아요'));
+  if (over) console.log(` ${k} ${n}명 4부: 넘침 경고`);
+  assert.ok(over || ppl.every((p) => Math.abs(p.x) <= half + 1e-6), `${k} 폭`);
   assert.ok(ppl.every((p) => p.tier >= 1 && p.tier <= f.tiers), `${k} 단`);
 }
 assert.deepEqual(rowSeats(3, 1, 1), [-1, 0, 1]);
 assert.deepEqual(rowSeats(2, 2, 1), [-0.5, 0.5]);
+// 6. 바둑판 자리: 1단은 센터에 자리, 2단은 반 칸 밀림, 자동 배치도 자리 위에 섬
+{
+  const pts = gridPoints();
+  assert.ok(pts.some((p) => p.t === 1 && p.x === 0));
+  assert.ok(!pts.some((p) => p.t === 2 && Math.abs(p.x) < 1e-9));
+  const ppl = team([['k4', 'F', 20], ['k4', 'M', 20]]);
+  assignParts(ppl, 'p4'); arrange(ppl, 'E', 'p4');
+  const keys = new Set(pts.map((p) => p.key));
+  assert.ok(ppl.every((p) => keys.has(gridKeyOf(p.x, p.tier))), '자동 배치가 자리 위');
+  assert.equal(new Set(ppl.map((p) => gridKeyOf(p.x, p.tier))).size, 40, '겹침 없음');
+  // 끌기: 차지된 자리 피함, 바닥은 그대로
+  const taken = [gridKeyOf(0, 1)];
+  const [a, b, c] = snapToGrid([{ x: 0.05, z: -0.3 }, { x: 0.02, z: -0.31 }, { x: 1, z: 2 }], taken);
+  assert.equal(a.tier, 1); assert.ok(Math.abs(Math.abs(a.x) - GRID_S) < 1e-9);
+  assert.notEqual(a.key, b.key);
+  assert.equal(c.key, null); assert.equal(c.x, 1);
+}
 console.log('모든 테스트 통과');

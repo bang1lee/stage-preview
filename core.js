@@ -16,14 +16,28 @@ export const CFG = {
   BACKDROP_H: 5.5,
   PIANO: { x0: -9.4, z: 1.8, w: 1.58, l: 2.75 }, // 사진 추정(12/1): 영창 콘서트 그랜드, 건반이 바깥쪽, 꼬리가 1칸 앞
   EYE: { x: 0, y: 1.15, z: 12 },               // 객석 가운데 앉은 눈높이 (객석 바닥 기준)
-  MAX_SPACING: 0.8, // 사람 사이 최대 간격
-  PER_COL_MAX: 4,   // 한 칸 한 줄 최대 인원
+  PER_COL_MAX: 4,   // 한 칸 한 줄 최대 인원 = 바둑판 자리 수
 };
 
 export const tierTop = (t) => (t <= 0 ? 0 : CFG.TIER1_H + (t - 1) * CFG.RISE);
 export const colX = (c) => (c - 4) * CFG.COL_W;
 export const tierZ = (t) => -(t - 0.5) * CFG.TIER_D;
 export const STAIR_W = CFG.COL_W * CFG.NCOL;
+
+// 바둑판 자리: 한 칸 한 줄에 4자리. 홀수 단은 센터(★)에 자리, 짝수 단은 반 칸 밀림 → 지그재그
+export const GRID_S = CFG.COL_W / CFG.PER_COL_MAX;
+export const gridOffset = (t) => (t % 2 === 0 ? 0.5 : 0);
+export function gridPoints() {
+  const pts = [];
+  const lim = STAIR_W / 2 - GRID_S / 2 + 1e-6;
+  for (let t = 1; t <= CFG.NTIER; t++) {
+    for (let j = -30; j <= 30; j++) {
+      const x = (j + gridOffset(t)) * GRID_S;
+      if (Math.abs(x) <= lim) pts.push({ x, t, z: tierZ(t), key: `${t}:${j}` });
+    }
+  }
+  return pts;
+}
 
 export const FORMATIONS = {
   A: { cols: [3, 5], tiers: 1, range: [1, 10], desc: '3칸 · 1줄' },
@@ -81,6 +95,26 @@ export function presetHeight(presetKey, gender, seed) {
   return Math.round(lo + (hi - lo) * r);
 }
 
+// 끌어서 옮기기: 계단 위(z<0)면 가장 가까운 빈 자리에 붙임. 바닥(z>=0)은 그대로.
+// raws: [{x, z}] 끈 위치, taken: 다른 사람이 차지한 자리 key 집합. 결과: [{x, z, tier, key}]
+const GRID = gridPoints();
+export const gridKeyOf = (x, t) => `${t}:${Math.round(x / GRID_S - gridOffset(t))}`;
+export function snapToGrid(raws, taken) {
+  const used = new Set(taken);
+  return raws.map((r) => {
+    if (r.z >= 0) return { x: r.x, z: r.z, tier: 0, key: null };
+    let best = null, bd = Infinity;
+    for (const p of GRID) {
+      if (used.has(p.key)) continue;
+      const d = (p.x - r.x) ** 2 + ((p.z - r.z) * 1.5) ** 2;
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best) return { x: r.x, z: r.z, tier: 0, key: null };
+    used.add(best.key);
+    return { x: best.x, z: best.z, tier: best.t, key: best.key };
+  });
+}
+
 // 성부 기본값. force = true면 직접 고친 성부도 다시 나눔
 export function assignParts(people, choir, force = false) {
   const order = CHOIRS[choir].parts;
@@ -128,8 +162,8 @@ function splitRow(k, rem) {
 }
 
 // 엇갈려 서기: 홀수 단은 정수 격자, 짝수 단은 반 칸 밀린 격자
-export function rowSeats(k, tier, s) {
-  const off = tier % 2 === 0 ? 0.5 : 0;
+export function rowSeats(k, tier, s = GRID_S) {
+  const off = gridOffset(tier);
   const cand = [];
   for (let j = -k - 2; j <= k + 2; j++) cand.push((j + off) * s);
   cand.sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
@@ -141,7 +175,6 @@ export function arrange(people, formation, choir, centerMode = 'small') {
   const f = FORMATIONS[formation];
   const R = f.tiers;
   const ncols = f.cols[1] - f.cols[0] + 1;
-  const width = ncols * CFG.COL_W;
   const order = CHOIRS[choir].parts;
   const warnings = [];
 
@@ -152,7 +185,15 @@ export function arrange(people, formation, choir, centerMode = 'small') {
     let Fr;
     if (nTB === 0) Fr = R;
     else if (nSA === 0) Fr = 0;
-    else Fr = Math.min(R - 1, Math.max(1, Math.round((R * nSA) / people.length)));
+    else {
+      // 한 줄 인원이 가장 적어지는 앞쪽 단 수 (같으면 인원 비율에 가까운 쪽)
+      const ideal = (R * nSA) / people.length;
+      let bestScore = Infinity;
+      for (let fr = 1; fr <= R - 1; fr++) {
+        const score = Math.max(Math.ceil(nSA / fr), Math.ceil(nTB / (R - fr))) * 100 + Math.abs(fr - ideal);
+        if (score < bestScore) { bestScore = score; Fr = fr; }
+      }
+    }
     zones = [
       { tiers: range(1, Fr), parts: ['S', 'A'] },
       { tiers: range(Fr + 1, R), parts: ['T', 'B'] },
@@ -161,44 +202,57 @@ export function arrange(people, formation, choir, centerMode = 'small') {
     zones = [{ tiers: range(1, R), parts: order }];
   }
 
-  // 줄별 인원
-  const plan = zones.map((z) => {
-    const members = people.filter((p) => z.parts.includes(p.part));
-    return { ...z, members, sizes: evenSizes(members.length, z.tiers.length) };
-  });
-  const maxK = Math.max(1, ...plan.flatMap((z) => z.sizes));
-  const s = Math.min(CFG.MAX_SPACING, width / (maxK + 0.6));
-  if (maxK > CFG.PER_COL_MAX * ncols) {
+  // 줄별 인원 → rows: [{ t, k, blocks: [[파트, 인원], ...] (왼쪽→오른쪽) }]
+  const cap = CFG.PER_COL_MAX * ncols;
+  const count = (pt) => people.filter((p) => p.part === pt).length;
+  let rows = [];
+  for (const z of zones) {
+    const sizes = evenSizes(people.filter((p) => z.parts.includes(p.part)).length, z.tiers.length);
+    let rem = z.parts.map(count);
+    z.tiers.forEach((t, ri) => {
+      const c = splitRow(sizes[ri], rem);
+      rows.push({ t, k: sizes[ri], blocks: z.parts.map((pt, i) => [pt, c[i]]) });
+      rem = rem.map((r, i) => r - c[i]);
+    });
+  }
+  // 4부인데 한 구역이 넘치면: 줄 인원을 고르게 하고 경계 줄을 나눠 씀 (S·T | B·A)
+  if (choir === 'p4' && R >= 2 && Math.max(...rows.map((r) => r.k)) > cap) {
+    const sizes = evenSizes(people.length, R);
+    let remW = [count('S'), count('A')], remM = [count('T'), count('B')];
+    let womenLeft = remW[0] + remW[1];
+    rows = sizes.map((k, ri) => {
+      const w = Math.min(k, womenLeft); womenLeft -= w;
+      const cw = splitRow(w, remW), cm = splitRow(k - w, remM);
+      remW = remW.map((r, i) => r - cw[i]); remM = remM.map((r, i) => r - cm[i]);
+      return { t: ri + 1, k, blocks: [['S', cw[0]], ['T', cm[0]], ['B', cm[1]], ['A', cw[1]]] };
+    });
+    if (rows.some((r) => r.blocks.filter(([, n]) => n > 0).length > 2)) {
+      warnings.push('4부 인원이 앞뒤 구역에 다 들어가지 않아, 경계 줄은 남는 소프라노·알토가 양 끝에, 테너·베이스가 가운데에 섭니다.');
+    }
+  }
+  const maxK = Math.max(1, ...rows.map((r) => r.k));
+  const s = GRID_S; // 끌어서 옮길 때와 같은 바둑판 자리
+  if (maxK > cap) {
     warnings.push(`한 줄에 ${maxK}명이 서요. 한 칸에 ${CFG.PER_COL_MAX}명이 넘어 좁아요. 더 큰 배치를 골라 보세요.`);
   }
 
+  // 파트마다 키 작은 사람부터 앞줄로, 줄 안에서는 센터에 가까운 자리부터
   const byH = (a, b) => a.height - b.height || a.id - b.id;
-  for (const z of plan) {
-    const byPart = {};
-    z.parts.forEach((pt) => { byPart[pt] = z.members.filter((p) => p.part === pt).sort(byH); });
-    let rem = z.parts.map((pt) => byPart[pt].length);
-    const ptr = z.parts.map(() => 0);
-    z.tiers.forEach((t, ri) => {
-      const k = z.sizes[ri];
-      const last = ri === z.tiers.length - 1;
-      const counts = last ? rem.slice() : splitRow(k, rem);
-      const seats = rowSeats(k, t, s);
-      let si = 0;
-      z.parts.forEach((pt, i) => {
-        const block = seats.slice(si, si + counts[i]).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
-        si += counts[i];
-        const mem = byPart[pt].slice(ptr[i], ptr[i] + counts[i]);
-        ptr[i] += counts[i];
-        if (centerMode === 'tall') mem.reverse();
-        mem.forEach((p, j) => {
-          p.x = block[j];
-          p.tier = t;
-          p.z = tierZ(t);
-          p.manual = false;
-        });
-      });
-      rem = rem.map((r, i) => r - counts[i]);
-    });
+  const byPart = {}, ptr = {};
+  for (const p of people) (byPart[p.part] ||= []).push(p);
+  for (const pt in byPart) { byPart[pt].sort(byH); ptr[pt] = 0; }
+  for (const { t, k, blocks } of rows) {
+    const seats = rowSeats(k, t, s);
+    let si = 0;
+    for (const [pt, n] of blocks) {
+      if (!n) continue;
+      const block = seats.slice(si, si + n).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+      si += n;
+      const mem = byPart[pt].slice(ptr[pt], ptr[pt] + n);
+      ptr[pt] += n;
+      if (centerMode === 'tall') mem.reverse();
+      mem.forEach((p, j) => { p.x = block[j]; p.tier = t; p.z = tierZ(t); p.manual = false; });
+    }
   }
 
   if (choir === 'p4' && R === 1) {
