@@ -115,6 +115,35 @@ export function snapToGrid(raws, taken) {
   });
 }
 
+// 끌어서 옮기기 + 자리 바꾸기.
+// moverIds: 끄는 사람들, raws: 각자 끈 위치, base: 끌기 시작할 때 모두의 위치 Map(id → {x, z, tier})
+// 끄는 사람이 다른 사람 자리에 놓이면, 그 사람은 비게 된 원래 자리(가장 가까운 곳)로 감.
+export function planSwap(people, moverIds, raws, base) {
+  const snaps = snapToGrid(raws, []);
+  const keyOf = (b) => (b.z < 0 ? gridKeyOf(b.x, b.tier) : null);
+  const targetKeys = new Set(snaps.filter((s) => s.key).map((s) => s.key));
+  const moverSet = new Set(moverIds);
+  const targets = new Map();
+  for (const p of people) if (!moverSet.has(p.id)) targets.set(p.id, { ...base.get(p.id) });
+  moverIds.forEach((id, i) => {
+    const s = snaps[i];
+    targets.set(id, { x: s.x, z: s.z, tier: s.tier || base.get(id).tier });
+  });
+  const free = moverIds.map((id) => base.get(id)).filter((b) => { const k = keyOf(b); return !k || !targetKeys.has(k); }).map((b) => ({ ...b }));
+  const displaced = [];
+  for (const p of people) {
+    if (moverSet.has(p.id)) continue;
+    const b = base.get(p.id), k = keyOf(b);
+    if (!k || !targetKeys.has(k)) continue;
+    let bi = -1, bd = Infinity;
+    free.forEach((o, i) => { const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2; if (d < bd) { bd = d; bi = i; } });
+    if (bi < 0) continue;
+    targets.set(p.id, free.splice(bi, 1)[0]);
+    displaced.push(p.id);
+  }
+  return { targets, displaced };
+}
+
 // 성부 기본값. force = true면 직접 고친 성부도 다시 나눔
 export function assignParts(people, choir, force = false) {
   const order = CHOIRS[choir].parts;

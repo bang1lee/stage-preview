@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints } from '../core.js';
+import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints, planSwap, tierZ } from '../core.js';
 
 function team(spec) {
   // spec: [[presetKey, gender, count], ...]
@@ -95,5 +95,26 @@ assert.deepEqual(rowSeats(2, 2, 1), [-0.5, 0.5]);
   assert.equal(a.tier, 1); assert.ok(Math.abs(Math.abs(a.x) - GRID_S) < 1e-9);
   assert.notEqual(a.key, b.key);
   assert.equal(c.key, null); assert.equal(c.x, 1);
+}
+// 7. 자리 바꾸기: A를 B 자리로 끌면 B가 A 자리로
+{
+  const ppl = team([['k4', 'F', 6]]);
+  assignParts(ppl, 'unison'); arrange(ppl, 'A', 'unison');
+  const [A, B] = [ppl[0], ppl[1]];
+  const base = new Map(ppl.map((p) => [p.id, { x: p.x, z: p.z, tier: p.tier }]));
+  const { targets, displaced } = planSwap(ppl, [A.id], [{ x: B.x + 0.05, z: B.z }], base);
+  assert.deepEqual(displaced, [B.id]);
+  assert.equal(targets.get(A.id).x, B.x);
+  assert.equal(targets.get(B.id).x, A.x);
+  // 빈 자리로 끌면 아무도 안 움직임
+  const empty = planSwap(ppl, [A.id], [{ x: 0, z: tierZ(3) }], base);
+  assert.equal(empty.displaced.length, 0);
+  assert.equal(empty.targets.get(A.id).tier, 3);
+  // 두 명을 한 칸씩 옆으로: 겹치는 사람은 비게 된 자리로
+  const row = ppl.slice().sort((a, b) => a.x - b.x);
+  const [p1, p2, p3] = row;
+  const r = planSwap(ppl, [p1.id, p2.id], [{ x: p2.x, z: p2.z }, { x: p3.x, z: p3.z }], base);
+  assert.deepEqual(r.displaced, [p3.id]);
+  assert.equal(r.targets.get(p3.id).x, p1.x);
 }
 console.log('모든 테스트 통과');

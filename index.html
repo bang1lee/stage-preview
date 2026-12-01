@@ -191,7 +191,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
-  gridPoints, snapToGrid, gridKeyOf,
+  gridPoints, snapToGrid, gridKeyOf, planSwap,
 } from './core.js';
 
 // ---------- 상태 ----------
@@ -560,9 +560,20 @@ function rebuildPerson(p) {
   peopleGroup.add(f.group);
   placePerson(p);
 }
-function placePerson(p) {
+// 위치가 바뀌면 순간 이동 대신 부드럽게 미끄러져 감 (fast: 끄는 중)
+function placePerson(p, fast = false) {
   const o = objs.get(p.id); if (!o) return;
-  o.group.position.set(p.x, personY(p), p.z);
+  const ty = personY(p);
+  if (!o.placed) { o.group.position.set(p.x, ty, p.z); o.placed = true; }
+  else {
+    const cur = o.anim ? o.anim.to : o.group.position;
+    if (Math.abs(cur.x - p.x) > 1e-4 || Math.abs(cur.y - ty) > 1e-4 || Math.abs(cur.z - p.z) > 1e-4) {
+      const from = o.group.position.clone(), to = new THREE.Vector3(p.x, ty, p.z);
+      const dist = from.distanceTo(to);
+      const dur = fast ? 140 : Math.min(800, 280 + dist * 110);
+      o.anim = { from, to, t0: performance.now(), dur };
+    }
+  }
   o.ring.visible = selected.has(p.id);
   // 머리 위 이름표 (이름·키 켜진 것만, 바뀔 때만 다시 그림)
   const txt = [ui.names && p.name, ui.heights && `${p.height}cm`].filter(Boolean).join('\n');
@@ -661,7 +672,11 @@ function checkVisibility() {
   renderStatus();
 }
 let visTimer = 0;
-function scheduleVisibility() { clearTimeout(visTimer); visTimer = setTimeout(checkVisibility, 60); }
+const anyMoving = () => { for (const o of objs.values()) if (o.anim) return true; return false; };
+function scheduleVisibility() {
+  clearTimeout(visTimer);
+  visTimer = setTimeout(function run() { if (anyMoving()) { visTimer = setTimeout(run, 120); return; } checkVisibility(); }, 60);
+}
 
 // ---------- 화면 갱신 ----------
 function doArrange() {
@@ -908,23 +923,56 @@ const personMeshes = () => {
   for (const [id, o] of objs) if (id !== 'cond' || ui.conductor) arr.push(...o.meshes);
   return arr;
 };
+function planePoint(ev, plane) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+  ray.setFromCamera(pointer, camera);
+  return ray.ray.intersectPlane(plane, new THREE.Vector3());
+}
 function clampPos(o) {
   o.x = Math.max(-STAIR_W / 2 + 0.2, Math.min(STAIR_W / 2 - 0.2, o.x));
   o.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D - 0.2, o.z));
 }
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   const hit = pick(ev, personMeshes());
-  down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null, raw: null };
+  down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null, base: null };
   if (down.pid != null) {
     controls.enabled = false;
-    if (down.pid !== 'cond') {
+    if (down.pid === 'cond') {
+      // 지휘자: 발 높이 수평면 위에서 이동량을 잼 (바닥을 내려다보며 옮김)
+      down.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -objs.get('cond').group.position.y);
+      down.last = planePoint(ev, down.plane);
+    } else {
+      const p = state.people.find((q) => q.id === down.pid);
+      down.grabOff = hit.point.y - personY(p); // 발에서 잡은 곳까지 높이
       const multi = ev.shiftKey || ev.ctrlKey || ev.metaKey || ui.multi;
       if (multi) { selected.has(down.pid) ? selected.delete(down.pid) : selected.add(down.pid); down.toggled = true; }
       else if (!selected.has(down.pid)) { selected.clear(); selected.add(down.pid); }
-      state.people.forEach(placePerson); renderSelection();
+      state.people.forEach((q) => placePerson(q)); renderSelection();
     }
   }
 }, { capture: true });
+
+// 마우스 아래에 '잡은 곳'이 보이게 되는 자리를 고름 (어느 시점에서 봐도 보이는 곳에 놓임)
+const _v = new THREE.Vector3();
+function screenTarget(ev, grabOff) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  let best = null, bd = Infinity;
+  for (const p of GRID_PTS) {
+    _v.set(p.x, tierTop(p.t) + grabOff, p.z).project(camera);
+    if (_v.z > 1) continue;
+    const d = (((_v.x + 1) / 2) * rect.width - mx) ** 2 + (((1 - _v.y) / 2) * rect.height - my) ** 2;
+    if (d < bd) { bd = d; best = p; }
+  }
+  // 계단 앞 무대 바닥을 가리키고, 자리 점과 멀면 바닥 그대로
+  const hit = pick(ev, walkable);
+  if (hit && hit.point.z >= 0 && hit.point.z <= CFG.FLOOR_D && Math.abs(hit.point.y) < 0.05 && Math.sqrt(bd) > 45) {
+    return { x: hit.point.x, z: hit.point.z };
+  }
+  return best ? { x: best.x, z: best.z } : null;
+}
+
 renderer.domElement.addEventListener('pointermove', (ev) => {
   if (down && down.pid != null) {
     if (!down.dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) {
@@ -933,28 +981,35 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
       showGrid(true);
     }
     if (!down.dragging) return;
-    const hit = pick(ev, walkable); if (!hit) return;
-    if (down.last) {
-      const dx = hit.point.x - down.last.x, dz = hit.point.z - down.last.z;
-      if (down.pid === 'cond') {
-        const c = state.conductor; c.x += dx; c.z += dz;
+    $('tip').style.display = 'none';
+    if (down.pid === 'cond') {
+      const pt = planePoint(ev, down.plane); if (!pt || pt.distanceTo(camera.position) > 80) return;
+      if (down.last) {
+        const c = state.conductor; c.x += pt.x - down.last.x; c.z += pt.z - down.last.z;
         c.x = Math.max(-16, Math.min(16, c.x)); c.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D + 14, c.z));
         placeConductor();
-      } else {
-        // 끈 위치(raw)는 자유롭게 움직이고, 보이는 위치는 가장 가까운 빈 자리에 붙임
-        const movers = state.people.filter((p) => selected.has(p.id)).sort((a, b) => a.tier - b.tier || a.x - b.x);
-        if (!down.raw) down.raw = new Map(movers.map((m) => [m.id, { x: m.x, z: m.z }]));
-        const taken = state.people.filter((p) => !selected.has(p.id) && p.z < 0).map((p) => gridKeyOf(p.x, p.tier));
-        const raws = movers.map((m) => { const r = down.raw.get(m.id); r.x += dx; r.z += dz; clampPos(r); return r; });
-        snapToGrid(raws, taken).forEach((s, i) => {
-          const m = movers[i];
-          m.x = s.x; m.z = s.z; if (s.tier) m.tier = s.tier; m.manual = true;
-          placePerson(m);
-        });
       }
+      down.last = pt;
+      return;
     }
-    down.last = hit.point.clone();
-    $('tip').style.display = 'none';
+    // 잡은 사람은 마우스가 가리키는 자리로, 함께 고른 사람들은 같은 만큼 옮긴 뒤 가까운 자리로.
+    // 그 자리에 누가 있으면 그 사람은 내 원래 자리로 (놓기 전까지 미리 보여 주고, 벗어나면 제자리로)
+    const tgt = screenTarget(ev, down.grabOff); if (!tgt) return;
+    if (!down.base) down.base = new Map(state.people.map((p) => [p.id, { x: p.x, z: p.z, tier: p.tier, manual: p.manual }]));
+    const movers = state.people.filter((p) => selected.has(p.id))
+      .sort((a, b) => (a.id === down.pid ? -1 : b.id === down.pid ? 1 : a.tier - b.tier || a.x - b.x));
+    const b0 = down.base.get(down.pid);
+    const dx = tgt.x - b0.x, dz = tgt.z - b0.z;
+    const raws = movers.map((m) => { const b = down.base.get(m.id); const r = { x: b.x + dx, z: b.z + dz }; if (m.id !== down.pid) clampPos(r); return r; });
+    const { targets, displaced } = planSwap(state.people, movers.map((m) => m.id), raws, down.base);
+    const dset = new Set(displaced);
+    for (const p of state.people) {
+      const t = targets.get(p.id);
+      p.x = t.x; p.z = t.z; p.tier = t.tier;
+      p.manual = selected.has(p.id) || dset.has(p.id) ? true : down.base.get(p.id).manual;
+      placePerson(p, selected.has(p.id));
+    }
+    down.swapped = displaced.length;
     return;
   }
   if (down) return;
@@ -980,7 +1035,7 @@ window.addEventListener('pointerup', (ev) => {
     const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
     showGrid(false);
     scheduleVisibility(); save();
-    track('drag', { n: movers.length, cond: down.pid === 'cond' });
+    track('drag', { n: movers.length, cond: down.pid === 'cond', swap: down.swapped || 0 });
   } else if (down.pid == null && !moved && ev.target === renderer.domElement && !(ev.shiftKey || ui.multi)) {
     selected.clear(); state.people.forEach(placePerson); renderSelection();
   }
@@ -1034,9 +1089,19 @@ function keyMove(dt) {
   document.querySelectorAll('#views button').forEach((b) => b.classList.remove('on'));
 }
 
+function stepAnims(now) {
+  for (const o of objs.values()) {
+    const a = o.anim; if (!a) continue;
+    const k = Math.min(1, (now - a.t0) / a.dur);
+    const e = 1 - Math.pow(1 - k, 3); // 처음 빠르고 끝에서 부드럽게 멈춤
+    o.group.position.lerpVectors(a.from, a.to, e);
+    if (k >= 1) o.anim = null;
+  }
+}
 function loop(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
   keyMove(dt);
+  stepAnims(now);
   if (tween) {
     const k = Math.min(1, (now - tween.t0) / 700), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
     camera.position.lerpVectors(tween.from.pos, tween.to.pos, e);
@@ -1077,6 +1142,7 @@ const anyManual = state.people.some((p) => p.manual);
 if (anyManual) { updateArea(); state.people.forEach(placePerson); renderPanel(); scheduleVisibility(); }
 else doArrange();
 track('open', { mobile: matchMedia('(max-width: 760px)').matches });
+if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
 requestAnimationFrame(loop);
 </script>
 </body>
