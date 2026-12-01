@@ -74,6 +74,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 #views button{background:rgba(255,255,255,.92);color:#1f1d1a;border-color:transparent;font-weight:600}
 #views button.on{background:var(--accent);color:#fff}
 #status{left:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;border-radius:10px;padding:8px 12px;font-size:14px;max-width:calc(100% - 24px)}
+#basisNote{position:absolute;top:56px;left:12px;z-index:2;background:rgba(0,0,0,.6);color:#fff;font-size:12.5px;padding:5px 10px;border-radius:8px;pointer-events:none;max-width:calc(100% - 24px)}
 #legend{right:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;border-radius:10px;padding:8px 12px;font-size:13px}
 #tip{position:absolute;pointer-events:none;background:rgba(0,0,0,.8);color:#fff;font-size:13px;padding:5px 9px;border-radius:6px;display:none;white-space:nowrap;z-index:3}
 #panelToggle{display:none}
@@ -220,6 +221,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
   </aside>
 
   <main id="view">
+    <div id="basisNote">참고용 · 방송실은 설문의 배치(A~G)와 합창 형태를 기준으로 준비해요</div>
     <div class="overlay" id="views">
       <button data-view="front">객석 정면</button>
       <button data-view="back">객석 뒤쪽</button>
@@ -352,8 +354,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
-  gridPoints, snapToGrid, gridKeyOf, planSwap, visibility, reduceHidden, compareFormations,
-} from './core.js?v=20261201e';
+  gridPoints, snapToGrid, gridKeyOf, planSwap, inFormation, visibility, reduceHidden, compareFormations,
+} from './core.js?v=20261201f';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -369,6 +371,7 @@ let lastWarnings = [];
 let readOnly = false; // 보기 전용 (다른 팀 보기)
 let serverTimer = 0;
 let teamFill = false; // 설문 인원으로 채웠음 (연령·성별은 임시)
+let lastDiffKey = ''; // 설문과 다른 점 (기록은 바뀔 때만)
 let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
 
 function addPerson(preset, gender) {
@@ -697,9 +700,20 @@ const gridMesh = new THREE.InstancedMesh(
 gridMesh.visible = false; gridMesh.renderOrder = 2;
 scene.add(gridMesh);
 function showGrid(dragging) { gridMesh.visible = dragging || ui.grid; }
+// 지금 배치 밖의 자리 점은 숨김 (사람은 배치 안에만 설 수 있음)
+function updateGridDots() {
+  const ok = inFormation(state.formation);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  GRID_PTS.forEach((p, i) => {
+    const s = ok(p) ? 1 : 0;
+    gridMesh.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, tierTop(p.t) + 0.006, p.z), q, new THREE.Vector3(s, s, s)));
+  });
+  gridMesh.instanceMatrix.needsUpdate = true;
+}
 
 function updateArea() {
   areaGroup.clear();
+  updateGridDots();
   const f = FORMATIONS[state.formation];
   const w = (f.cols[1] - f.cols[0] + 1) * CFG.COL_W;
   const cx = (colX(f.cols[0]) + colX(f.cols[1])) / 2;
@@ -1129,8 +1143,21 @@ function renderPanel() {
   } else if (suggestion && suggestion.none) {
     sug = `<p class="hint">모두 보이게 하는 자리는 찾지 못했어요. 찾은 만큼만 반영했어요 (가려짐 ${suggestion.curH} · 일부 ${suggestion.curP}).</p>`;
   }
+  const sv = team && team.survey;
+  let diffNote = '';
+  if (sv) {
+    const diffs = [];
+    if (sv.formation && sv.formation !== state.formation) diffs.push(`배치: 설문 ${sv.formation} → 지금 ${state.formation}`);
+    if (sv.choir && CHOIRS[sv.choir] && sv.choir !== state.choir) diffs.push(`합창 형태: 설문 ${CHOIRS[sv.choir].name} → 지금 ${CHOIRS[state.choir].name}`);
+    if (sv.total && sv.total !== state.people.length) diffs.push(`인원: 설문 ${sv.total}명 → 지금 ${state.people.length}명`);
+    if (diffs.length) {
+      diffNote = `<div class="warn">설문에 적은 내용과 달라요.<br>${diffs.map(esc).join('<br>')}<br>방송실은 설문 기준으로 준비해요. 바꾸셔야 하면 12월 20일까지 설문의 '응답 수정' 링크로 고쳐 주세요.</div>`;
+      const key = diffs.join('|');
+      if (key !== lastDiffKey) { lastDiffKey = key; track('surveyDiff', { formation: state.formation, choir: state.choir, n: state.people.length, sForm: sv.formation, sChoir: sv.choir, sN: sv.total }); }
+    } else lastDiffKey = '';
+  }
   const fillNote = teamFill ? `<div class="warn">설문에 적은 인원으로 채웠어요. 연령·성별은 임시로 나눠 넣었으니, 위 '1. 인원'에서 실제에 맞게 고쳐 주세요.</div>` : '';
-  $('formNote').innerHTML = fillNote + sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
+  $('formNote').innerHTML = diffNote + fillNote + sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
 
   $('choirs').innerHTML = Object.entries(CHOIRS).map(([k, c]) => `<button class="${k === state.choir ? 'on' : ''}" data-choir="${k}">${c.name}</button>`).join('');
   const parts = CHOIRS[state.choir].parts;
@@ -1405,16 +1432,13 @@ function screenTarget(ev, grabOff) {
   const rect = renderer.domElement.getBoundingClientRect();
   const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
   let best = null, bd = Infinity;
+  const ok = inFormation(state.formation); // 사람은 고른 배치 안에만 섬
   for (const p of GRID_PTS) {
+    if (!ok(p)) continue;
     _v.set(p.x, tierTop(p.t) + grabOff, p.z).project(camera);
     if (_v.z > 1) continue;
     const d = (((_v.x + 1) / 2) * rect.width - mx) ** 2 + (((1 - _v.y) / 2) * rect.height - my) ** 2;
     if (d < bd) { bd = d; best = p; }
-  }
-  // 계단 앞 무대 바닥을 가리키고, 자리 점과 멀면 바닥 그대로
-  const hit = pick(ev, walkable);
-  if (hit && hit.point.z >= 0 && hit.point.z <= CFG.FLOOR_D && Math.abs(hit.point.y) < 0.05 && Math.sqrt(bd) > 45) {
-    return { x: hit.point.x, z: hit.point.z };
   }
   return best ? { x: best.x, z: best.z } : null;
 }
@@ -1454,7 +1478,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     const b0 = down.base.get(down.pid);
     const dx = tgt.x - b0.x, dz = tgt.z - b0.z;
     const raws = movers.map((m) => { const b = down.base.get(m.id); const r = { x: b.x + dx, z: b.z + dz }; if (m.id !== down.pid) clampPos(r); return r; });
-    const { targets, displaced } = planSwap(state.people, movers.map((m) => m.id), raws, down.base);
+    const { targets, displaced } = planSwap(state.people, movers.map((m) => m.id), raws, down.base, inFormation(state.formation));
     const dset = new Set(displaced);
     for (const p of state.people) {
       const t = targets.get(p.id);
@@ -1861,7 +1885,8 @@ function prefillFromSurvey(t, part) {
 }
 function finishTeam(nt, { t = null, server = null } = {}) {
   const prev = team;
-  team = { name: nt.name, part: nt.part, mode: nt.mode };
+  const survey = t && t.survey ? { formation: t.formation, choir: t.choir, total: t.total } : (prev && prev.name === nt.name && prev.part === nt.part ? prev.survey : null);
+  team = { name: nt.name, part: nt.part, mode: nt.mode, survey };
   try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (e) {}
   $('teamModal').hidden = true;
   setReadOnly(nt.mode === 'view');

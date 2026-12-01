@@ -99,13 +99,19 @@ export function presetHeight(presetKey, gender, seed) {
 // raws: [{x, z}] 끈 위치, taken: 다른 사람이 차지한 자리 key 집합. 결과: [{x, z, tier, key}]
 const GRID = gridPoints();
 export const gridKeyOf = (x, t) => `${t}:${Math.round(x / GRID_S - gridOffset(t))}`;
-export function snapToGrid(raws, taken) {
+// allow(p): 놓을 수 있는 자리만 (배치 안). allow가 있으면 바닥에도 놓지 않고 자리에 붙임
+export function inFormation(formation) {
+  const f = FORMATIONS[formation];
+  const half = ((f.cols[1] - f.cols[0] + 1) * CFG.COL_W) / 2 + 1e-6;
+  return (p) => p.t <= f.tiers && Math.abs(p.x) <= half;
+}
+export function snapToGrid(raws, taken, allow = null) {
   const used = new Set(taken);
   return raws.map((r) => {
-    if (r.z >= 0) return { x: r.x, z: r.z, tier: 0, key: null };
+    if (r.z >= 0 && !allow) return { x: r.x, z: r.z, tier: 0, key: null };
     let best = null, bd = Infinity;
     for (const p of GRID) {
-      if (used.has(p.key)) continue;
+      if (used.has(p.key) || (allow && !allow(p))) continue;
       const d = (p.x - r.x) ** 2 + ((p.z - r.z) * 1.5) ** 2;
       if (d < bd) { bd = d; best = p; }
     }
@@ -118,9 +124,9 @@ export function snapToGrid(raws, taken) {
 // 끌어서 옮기기 + 자리 바꾸기.
 // moverIds: 끄는 사람들, raws: 각자 끈 위치, base: 끌기 시작할 때 모두의 위치 Map(id → {x, z, tier})
 // 끄는 사람이 다른 사람 자리에 놓이면, 그 사람은 비게 된 원래 자리(가장 가까운 곳)로 감.
-export function planSwap(people, moverIds, raws, base) {
+export function planSwap(people, moverIds, raws, base, allow = null) {
   const pinnedKeys = people.filter((p) => p.pinned && !moverIds.includes(p.id) && base.get(p.id).z < 0).map((p) => gridKeyOf(base.get(p.id).x, base.get(p.id).tier));
-  const snaps = snapToGrid(raws, pinnedKeys); // 고정된 사람 자리에는 놓지 않음
+  const snaps = snapToGrid(raws, pinnedKeys, allow); // 고정된 사람 자리에는 놓지 않음, allow가 있으면 배치 안에서만
   const keyOf = (b) => (b.z < 0 ? gridKeyOf(b.x, b.tier) : null);
   const targetKeys = new Set(snaps.filter((s) => s.key).map((s) => s.key));
   const moverSet = new Set(moverIds);
