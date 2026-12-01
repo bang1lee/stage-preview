@@ -370,6 +370,9 @@ const selected = new Set();
 let lastWarnings = [];
 let readOnly = false; // 보기 전용 (다른 팀 보기)
 let serverTimer = 0;
+// 서버 저장은 서버의 배치를 받아 비교한 뒤에만 (처음 화면의 기본 배치로 서버를 덮어쓰지 않게)
+let serverSync = false;
+let startupLocalSavedAt = 0; // 페이지를 열 때 이 기기에 원래 저장돼 있던 시각
 let teamFill = false; // 설문 인원으로 채웠음 (연령·성별은 임시)
 let lastDiffKey = ''; // 설문과 다른 점 (기록은 바뀔 때만)
 let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
@@ -403,7 +406,8 @@ function save() {
   scheduleServerSave();
 }
 function load() {
-  const s0 = (team && loadLocal(team)) || (!team || team.mode === 'view' ? null : loadLocal(null));
+  const s0 = team ? loadLocal(team) : loadLocal(null); // 팀이 있으면 그 팀 저장만 (팀 없는 저장으로 서버를 덮어쓰지 않게)
+  startupLocalSavedAt = s0 ? s0._savedAt || 0 : 0;
   if (s0) { state = { ...DEFAULT(), ...s0 }; return true; }
   return false;
 }
@@ -415,6 +419,12 @@ const APP_URL = (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URL
 const TEAM_KEY = 'stage-sim-team-v1';
 let team = null; // { name, part, mode: 'edit' | 'view' | 'local' }
 try { team = JSON.parse(localStorage.getItem(TEAM_KEY) || 'null'); } catch (e) {}
+// 비밀번호는 이 기기에만 기억 (팀마다)
+const PIN_KEY = 'stage-sim-pins-v1';
+const pins = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY) || '{}'); } catch (e) { return {}; } };
+const getPin = (part, name) => pins()[part + '|' + name] || '';
+function setPin(part, name, pin) { try { const m = pins(); m[part + '|' + name] = pin; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
+function forgetPin(part, name) { try { const m = pins(); delete m[part + '|' + name]; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
 const SESSION = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const T0 = Date.now();
 let logQueue = [];
@@ -1599,6 +1609,7 @@ function loop(now) {
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
+requestAnimationFrame(loop); // 시작 중 다른 곳에서 오류가 나도 3D는 계속 그림
 
 // ---------- 시작 ----------
 // 주소로 설정 넣기 (예: ?f=E&c=p4&n=k4F24,k4M16&view=top)
@@ -1853,12 +1864,6 @@ $('viewOnly').addEventListener('click', () => {
 });
 $('teamGo').addEventListener('click', () => { const { t, part, name } = pickedTeam(); if (name) startTeam(t, part, name); });
 
-// 비밀번호는 이 기기에만 기억 (팀마다)
-const PIN_KEY = 'stage-sim-pins-v1';
-const pins = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY) || '{}'); } catch (e) { return {}; } };
-const getPin = (part, name) => pins()[part + '|' + name] || '';
-function setPin(part, name, pin) { try { const m = pins(); m[part + '|' + name] = pin; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
-function forgetPin(part, name) { try { const m = pins(); delete m[part + '|' + name]; localStorage.setItem(PIN_KEY, JSON.stringify(m)); } catch (e) {} }
 
 // ---- 팀 열기 마무리: 저장된 배치 > 이 기기 저장 > 설문 값 > 기본 ----
 function validState(s) { return s && Array.isArray(s.people) && FORMATIONS[s.formation] && CHOIRS[s.choir]; }
@@ -1889,6 +1894,7 @@ function finishTeam(nt, { t = null, server = null } = {}) {
   team = { name: nt.name, part: nt.part, mode: nt.mode, survey };
   try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (e) {}
   $('teamModal').hidden = true;
+  serverSync = true; // 서버 값을 받은 뒤라 저장해도 됨
   setReadOnly(nt.mode === 'view');
   const local = nt.mode !== 'view' ? loadLocal(team) : null;
   const srv = server && validState(server.state) ? server.state : null;
@@ -1923,7 +1929,7 @@ $('roEdit').addEventListener('click', () => $('editTeam').click());
 const hhmm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function setSaveStatus(t) { $('saveStatus').textContent = t; }
 function scheduleServerSave() {
-  if (!APP_URL || !team || team.mode !== 'edit' || readOnly) return;
+  if (!APP_URL || !team || team.mode !== 'edit' || readOnly || !serverSync) return;
   const pin = getPin(team.part, team.name); if (!pin) return;
   clearTimeout(serverTimer); setSaveStatus('저장 중…');
   serverTimer = setTimeout(async () => {
@@ -1949,6 +1955,7 @@ function startTourIfNew() {
 }
 $('changeTeam').addEventListener('click', openTeamModal);
 renderTeamLabel();
+if (!APP_URL || !team || team.mode !== 'edit') serverSync = true;
 // 시작: 팀을 아직 안 골랐으면 팀 고르기(꼭 해야 함). 골랐으면 서버의 더 새 저장을 받아 옴. 주소에 team=0이면 건너뜀(확인용)
 if (!team && query.get('team') !== '0') setTimeout(openTeamModal, 300);
 else {
@@ -1956,19 +1963,27 @@ else {
     setReadOnly(team.mode === 'view');
     if (APP_URL) {
       api('open', { part: team.part, name: team.name, pin: team.mode === 'edit' ? getPin(team.part, team.name) : '' }).then((r) => {
-        if (!r.ok) return;
+        if (!r.ok) { serverSync = startupLocalSavedAt > 0; return; }
         if (team.mode === 'edit' && !r.canEdit) { team.mode = 'view'; setReadOnly(true); renderTeamLabel(); setSaveStatus('비밀번호가 바뀌어 보기 전용으로 열었어요.'); }
-        const local = loadLocal(team);
-        if (validState(r.state) && (team.mode === 'view' || !local || (r.updatedAt || 0) > (local._savedAt || 0))) applyState(r.state);
-        if (team.mode === 'edit' && r.updatedAt) setSaveStatus(`모든 기기에 저장됨 ${hhmm(r.updatedAt)}`);
-      }).catch(() => {});
+        // 서버 것이 이 기기에 원래 있던 것보다 새것이면(또는 이 기기에 없으면) 서버 것으로
+        const serverNewer = validState(r.state) && (team.mode === 'view' || !startupLocalSavedAt || (r.updatedAt || 0) > startupLocalSavedAt);
+        if (serverNewer) {
+          const local = loadLocal(team);
+          if (local && startupLocalSavedAt) { const names = new Map(local.people.map((p) => [p.id, p.name])); r.state.people.forEach((p) => { if (!p.name && names.get(p.id)) p.name = names.get(p.id); }); }
+          applyState(r.state);
+        }
+        serverSync = true;
+        if (team.mode === 'edit') {
+          if (!serverNewer && startupLocalSavedAt) scheduleServerSave(); // 이 기기 것이 더 새것이면 올림
+          else if (r.updatedAt) setSaveStatus(`모든 기기에 저장됨 ${hhmm(r.updatedAt)}`);
+        }
+      }).catch(() => { serverSync = startupLocalSavedAt > 0; });
     }
   }
   if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
 }
 if (query.get('tour') === '1') setTimeout(() => tourShow(+(query.get('step') || 0)), 700);
 if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
-requestAnimationFrame(loop);
 </script>
 </body>
 </html>
