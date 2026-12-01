@@ -103,6 +103,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
 .team-row{margin:0 0 6px}
 .radio{display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:14px}
 #teamSelect{max-width:100%;min-width:200px}
+input[type=tel]{font:inherit;width:180px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 input[type=password]{font:inherit;width:150px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 .err{color:var(--accent);font-weight:600}
 #pinTitle{margin:4px 0 6px}
@@ -284,7 +285,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
       <h3>자주 묻는 질문</h3>
       <p><b>넣은 내용은 어디에 저장되나요?</b> 팀마다 따로, 바꿀 때마다 자동으로 저장돼요. 편집 권한이 있으면 모든 기기에 저장돼서, 회의 때 다른 컴퓨터로 같은 팀을 열어도 이어서 볼 수 있어요 (사람 이름 포함). 위쪽에 마지막 저장 시각이 보여요.</p>
       <p><b>다른 팀 것도 볼 수 있나요?</b> 네. '팀 바꾸기'에서 다른 팀을 고르고 '보기만 할게요'를 누르면 그 팀이 세팅한 배치를 볼 수 있어요. 사람 이름은 보이지 않고, 고칠 수도 없어요.</p>
-      <p><b>비밀번호는 무엇인가요?</b> 팀 배치를 고칠 수 있는 열쇠예요. 그 팀을 처음 편집하는 분이 정하고(4자리 이상), 팀 안에서만 나눠 주세요. 한 번 넣은 기기는 기억해요. 잊었으면 방송실 담당자에게 물어보세요.</p>
+      <p><b>비밀번호는 무엇인가요?</b> 팀 배치를 고칠 수 있는 열쇠예요. 그 팀을 처음 편집하는 분이 정하고(4자리 이상), 팀 안에서만 나눠 주세요. 설문을 낸 팀은 처음 정할 때 설문에 적은 대표자 연락처(전체나 뒤 4자리)로 확인해요. 새 팀은 대표자 이름·연락처를 남겨요. 한 번 넣은 기기는 기억해요. 잊었으면 방송실 담당자에게 물어보세요.</p>
       <p><b>설문에 없는 팀도 쓸 수 있나요?</b> 네. '목록에 없어요 (새 팀 만들기)'로 팀 이름을 넣고 비밀번호를 정하면, 다음부터 목록에 나와요.</p>
       <p><b>실제와 똑같나요?</b> 계단은 실측 치수예요. 무대 바닥 깊이·무대 높이·피아노 위치 등 일부는 사진으로 추정한 값이라 조금 다를 수 있어요. 사람 키는 연령별 평균 범위로 정해지고 직접 고칠 수 있어요.</p>
       <p><b>처음부터 다시 하고 싶어요.</b> 맨 아래 '처음 상태로'를 누르세요.</p>
@@ -313,6 +314,15 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
       <div id="pinBox" hidden>
         <h3 id="pinTitle"></h3>
         <p id="pinMsg"></p>
+        <div id="verifyContact" hidden>
+          <div class="row"><label>연락처</label><input type="tel" id="vContact" maxlength="20" autocomplete="off" placeholder="설문에 적은 대표자 연락처"></div>
+          <p class="hint">설문에 적은 대표자 연락처 전체나 뒤 4자리를 넣어 주세요. 확인에만 쓰고 저장하지 않아요.</p>
+        </div>
+        <div id="verifyNew" hidden>
+          <div class="row"><label>대표자</label><input type="text" id="vName" maxlength="30" autocomplete="off" placeholder="이름"></div>
+          <div class="row"><label>연락처</label><input type="tel" id="vRepContact" maxlength="20" autocomplete="off" placeholder="010-0000-0000"></div>
+          <p class="hint">새 팀은 대표자 이름과 연락처를 남겨 주세요. 방송실 담당자만 봐요.</p>
+        </div>
         <div class="row"><label>비밀번호</label><input type="password" id="pinInput" maxlength="20" autocomplete="off"></div>
         <p class="hint err" id="pinErr"></p>
         <div class="row"><button class="primary" id="pinGo">편집하기</button><button id="viewOnly">보기만 할게요</button><button id="pinBack">뒤로</button></div>
@@ -1738,7 +1748,14 @@ async function api(kind, body) {
   const r = await fetch(APP_URL, { method: 'POST', body: JSON.stringify({ kind, ...body }) });
   return r.json();
 }
-function busy(on) { ['teamGo', 'pinGo', 'viewOnly'].forEach((id) => { $(id).disabled = on; }); }
+// 구글 서버가 깨어나는 데 몇 초 걸릴 수 있어 '확인 중…'을 보여 줌
+function busy(on) {
+  ['teamGo', 'pinGo', 'viewOnly'].forEach((id) => {
+    const b = $(id); b.disabled = on;
+    if (on) { b.dataset.label = b.textContent; if (id !== 'viewOnly') b.textContent = '확인 중…'; }
+    else if (b.dataset.label) { b.textContent = b.dataset.label; delete b.dataset.label; }
+  });
+}
 async function startTeam(t, part, name) {
   if (!APP_URL) return finishTeam({ name, part, pin: null, mode: 'local' }, { t });
   busy(true);
@@ -1752,17 +1769,23 @@ async function startTeam(t, part, name) {
   showPinStep();
 }
 function showPinStep() {
-  const { name, resp, mode } = pending;
+  const { name, resp, mode, t } = pending;
   showStep('pin');
+  pending.verify = mode === 'set' ? (resp && resp.verify) || (t && t.survey ? 'contact' : 'new') : '';
+  $('verifyContact').hidden = pending.verify !== 'contact';
+  $('verifyNew').hidden = pending.verify !== 'new';
+  ['vContact', 'vName', 'vRepContact'].forEach((id) => { $(id).value = ''; });
   $('pinTitle').textContent = name;
   $('pinMsg').textContent = mode === 'set'
-    ? '이 팀은 아직 비밀번호가 없어요. 편집할 분이 비밀번호를 정해 주세요 (4자리 이상). 팀 안에서만 나누고, 잊으면 방송실 담당자에게 물어보세요.'
+    ? (pending.verify === 'contact'
+      ? '이 팀은 아직 비밀번호가 없어요. 설문을 낸 팀이 맞는지 대표자 연락처로 확인한 뒤, 편집할 비밀번호를 정해 주세요 (4자리 이상). 팀 안에서만 나누고, 잊으면 방송실 담당자에게 물어보세요.'
+      : '새 팀이에요. 대표자 이름·연락처를 남기고 편집할 비밀번호를 정해 주세요 (4자리 이상). 팀 안에서만 나누고, 잊으면 방송실 담당자에게 물어보세요.')
     : '이 팀은 비밀번호가 있어요. 고치려면 비밀번호를 넣어 주세요. 보기만 하려면 \'보기만 할게요\'를 누르세요.';
   $('pinGo').textContent = mode === 'set' ? '비밀번호 정하고 편집하기' : '편집하기';
   $('viewOnly').hidden = mode === 'set' && !(resp && resp.state);
   $('pinErr').textContent = '';
   $('pinInput').value = '';
-  setTimeout(() => $('pinInput').focus(), 50);
+  setTimeout(() => $(pending.verify === 'contact' ? 'vContact' : pending.verify === 'new' ? 'vName' : 'pinInput').focus(), 50);
 }
 $('pinBack').addEventListener('click', () => showStep('pick'));
 $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('pinGo').click(); });
@@ -1773,9 +1796,25 @@ $('pinGo').addEventListener('click', async () => {
   busy(true);
   try {
     if (mode === 'set') {
-      const r = await api('setPin', { part, name, pin, source: t && t.survey ? 'survey' : 'direct' });
-      if (!r.ok && r.error === 'exists') { busy(false); pending.mode = 'enter'; showPinStep(); $('pinErr').textContent = '방금 다른 분이 비밀번호를 정했어요. 그 비밀번호를 넣어 주세요.'; return; }
-      if (!r.ok) { busy(false); $('pinErr').textContent = '비밀번호를 정하지 못했어요. 다시 해 주세요.'; return; }
+      const digits = (v) => v.replace(/[^0-9]/g, '');
+      const extra = {};
+      if (pending.verify === 'contact') {
+        extra.contact = $('vContact').value.trim();
+        if (digits(extra.contact).length < 4) { busy(false); $('pinErr').textContent = '대표자 연락처를 4자리 이상 넣어 주세요.'; return; }
+      } else if (pending.verify === 'new') {
+        extra.repName = $('vName').value.trim(); extra.repContact = $('vRepContact').value.trim();
+        if (!extra.repName || digits(extra.repContact).length < 9) { busy(false); $('pinErr').textContent = '대표자 이름과 연락처를 넣어 주세요.'; return; }
+      }
+      const r = await api('setPin', { part, name, pin, source: t && t.survey ? 'survey' : 'direct', ...extra });
+      if (!r.ok) {
+        busy(false);
+        if (r.error === 'exists') { pending.mode = 'enter'; showPinStep(); $('pinErr').textContent = '방금 다른 분이 비밀번호를 정했어요. 그 비밀번호를 넣어 주세요.'; }
+        else if (r.error === 'contact') { $('pinErr').textContent = '설문에 적은 대표자 연락처와 맞지 않아요. 모르면 방송실 담당자에게 물어보세요.'; track('verifyFail', {}); }
+        else if (r.error === 'locked') $('pinErr').textContent = '여러 번 틀려서 10분 동안 막혔어요. 잠시 뒤 다시 해 주세요.';
+        else if (r.error === 'rep') $('pinErr').textContent = '대표자 이름과 연락처를 넣어 주세요.';
+        else $('pinErr').textContent = '비밀번호를 정하지 못했어요. 다시 해 주세요.';
+        return;
+      }
     }
     const r2 = await api('open', { part, name, pin });
     busy(false);
