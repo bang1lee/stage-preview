@@ -58,6 +58,8 @@ button.primary{background:var(--ink);color:var(--panel);border-color:var(--ink);
 .pill{background:var(--chip);border-radius:999px;padding:3px 9px}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .row label{font-size:13px;color:var(--muted);min-width:44px}
+input[type=text]{font:inherit;width:150px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+input[type=text]:disabled{opacity:.55}
 input[type=number]{font:inherit;width:70px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 .toggle{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:14px}
@@ -143,6 +145,8 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
         <div class="row"><label>성별</label>
           <button data-g="F">여</button><button data-g="M">남</button>
         </div>
+        <div class="row"><label>이름</label><input type="text" id="nameInput" maxlength="12" autocomplete="off"></div>
+        <p class="hint" id="nameHint">Enter: 다음 사람 · Shift+Enter: 이전 사람 (앞줄 왼쪽부터 차례로)</p>
         <div class="row"><label>연령</label><select id="presetSel"></select></div>
         <div class="row" id="partBtns"><label>파트</label></div>
         <div class="row"><button id="selRemove">선택한 사람 빼기</button><button id="selClear">선택 해제</button></div>
@@ -152,6 +156,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
     <section>
       <h2>보기</h2>
       <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석에서 얼굴이 가려지는 사람 표시</label>
+      <label class="toggle"><input type="checkbox" id="tNames" checked> 머리 위에 이름 표시</label>
       <label class="toggle"><input type="checkbox" id="tHeight"> 머리 위에 키 표시</label>
       <label class="toggle"><input type="checkbox" id="tLabels" checked> 칸·단 번호 표시</label>
       <label class="toggle"><input type="checkbox" id="tConductor" checked> 지휘자 표시</label>
@@ -196,13 +201,13 @@ const DEFAULT = () => ({
   conductor: { x: 0, z: CFG.FLOOR_D - 1.2 },
 });
 let state = DEFAULT();
-const ui = { hidden: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
+const ui = { hidden: true, names: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
 const selected = new Set();
 let lastWarnings = [];
 
 function addPerson(preset, gender) {
   const id = state.nextId++;
-  state.people.push({ id, preset, gender, height: presetHeight(preset, gender, id), part: null, partManual: false, x: 0, z: 0, tier: 1, manual: false });
+  state.people.push({ id, preset, gender, name: '', height: presetHeight(preset, gender, id), part: null, partManual: false, x: 0, z: 0, tier: 1, manual: false });
 }
 function seedDefault() {
   state = DEFAULT();
@@ -344,6 +349,7 @@ function noise(g, w, h, amount, alpha) {
   const hall = new THREE.Mesh(new THREE.PlaneGeometry(60, 50), new THREE.MeshStandardMaterial({ map: woodMap, roughness: 0.55 }));
   hall.rotation.x = -Math.PI / 2; hall.position.set(0, -CFG.STAGE_H, CFG.FLOOR_D + 23);
   hall.receiveShadow = true; scene.add(hall);
+  hall.userData.hall = true; walkable.push(hall); // 지휘자만 객석 바닥까지 옮길 수 있음
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0x8a3a2a, roughness: 0.6 });
   for (const sx of [-0.75, 0.75]) {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 46), stripeMat);
@@ -550,7 +556,6 @@ function rebuildPerson(p) {
   const old = objs.get(p.id);
   if (old) { peopleGroup.remove(old.group); disposeGroup(old.group); }
   const f = figure(p.height, p.gender, PART_COLORS[p.part] ?? 0x888888, p.id);
-  f.tag = makeTag(`${p.height}`); f.tag.position.y = f.H + 0.32; f.group.add(f.tag);
   objs.set(p.id, f);
   peopleGroup.add(f.group);
   placePerson(p);
@@ -559,7 +564,14 @@ function placePerson(p) {
   const o = objs.get(p.id); if (!o) return;
   o.group.position.set(p.x, personY(p), p.z);
   o.ring.visible = selected.has(p.id);
-  o.tag.visible = ui.heights;
+  // 머리 위 이름표 (이름·키 켜진 것만, 바뀔 때만 다시 그림)
+  const txt = [ui.names && p.name, ui.heights && `${p.height}cm`].filter(Boolean).join('\n');
+  if (o.tagText !== txt) {
+    if (o.tag) { o.group.remove(o.tag); o.tag.material.map.dispose(); o.tag.material.dispose(); }
+    o.tag = txt ? makeTag(txt) : null;
+    if (o.tag) { o.tag.center.set(0.5, 0); o.tag.position.y = o.H + 0.22; o.group.add(o.tag); }
+    o.tagText = txt;
+  }
 }
 function disposeGroup(g) {
   g.traverse((m) => {
@@ -570,9 +582,23 @@ function disposeGroup(g) {
     }
   });
 }
-function makeTag(text) {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture(text, { color: '#ffffff', font: 'bold 72px "Noto Sans KR", sans-serif', w: 192, h: 96 }), depthTest: false }));
-  s.scale.set(0.36, 0.18, 1); s.renderOrder = 5;
+// 어두운 둥근 바탕 + 흰 글씨. lineH = 한 줄 높이(m)
+function makeTag(text, lineH = 0.13) {
+  const lines = String(text).split('\n');
+  const font = 'bold 60px "Noto Sans KR", sans-serif', LH = 78, PAD = 22;
+  const c = document.createElement('canvas'); const g = c.getContext('2d');
+  g.font = font;
+  const tw = Math.ceil(Math.max(...lines.map((l) => g.measureText(l).width))) + PAD * 2;
+  c.width = tw; c.height = LH * lines.length + 12;
+  g.font = font;
+  g.fillStyle = 'rgba(24,20,17,0.74)';
+  g.beginPath(); g.roundRect(0, 0, c.width, c.height, 26); g.fill();
+  g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((l, i) => g.fillText(l, tw / 2, 6 + LH * i + LH / 2 + 3));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false }));
+  const k = lineH / LH;
+  s.scale.set(c.width * k, c.height * k, 1); s.renderOrder = 5;
   return s;
 }
 function syncAll() {
@@ -587,8 +613,7 @@ function buildConductor() {
   const old = objs.get('cond');
   if (old) { peopleGroup.remove(old.group); disposeGroup(old.group); }
   const f = figure(172, 'M', 0x2b2b2b, 'cond');
-  f.group.rotation.y = Math.PI;
-  f.tag = makeTag('지휘자'); f.tag.scale.set(0.6, 0.3, 1); f.tag.position.y = f.H + 0.35; f.group.add(f.tag);
+  f.tag = makeTag('지휘자', 0.22); f.tag.center.set(0.5, 0); f.tag.position.y = f.H + 0.2; f.group.add(f.tag);
   objs.set('cond', f);
   peopleGroup.add(f.group);
   placeConductor();
@@ -596,7 +621,9 @@ function buildConductor() {
 function placeConductor() {
   const o = objs.get('cond'); if (!o) return;
   const c = state.conductor;
-  o.group.position.set(c.x, personY(c), c.z);
+  const onStage = c.z <= CFG.FLOOR_D && Math.abs(c.x) <= CFG.STAGE_W / 2;
+  o.group.position.set(c.x, onStage ? personY(c) : -CFG.STAGE_H, c.z);
+  o.group.rotation.y = Math.atan2(0 - c.x, -1.2 - c.z); // 계단 가운데를 바라봄
   o.group.visible = ui.conductor;
 }
 
@@ -691,6 +718,10 @@ function renderSelection() {
   const hIn = $('hInput');
   if (document.activeElement !== hIn) hIn.value = avg;
   hIn.title = sel.length > 1 ? `평균 ${avg}cm. 값을 넣으면 모두 같은 키가 돼요.` : '';
+  const nIn = $('nameInput');
+  nIn.disabled = sel.length !== 1;
+  nIn.placeholder = sel.length === 1 ? '이름 넣기' : '한 명만 고르면 넣을 수 있어요';
+  if (document.activeElement !== nIn) nIn.value = sel.length === 1 ? sel[0].name || '' : '';
   document.querySelectorAll('#selSec [data-g]').forEach((b) => b.classList.toggle('on', sel.every((p) => p.gender === b.dataset.g)));
   const ps = $('presetSel');
   const same = sel.every((p) => p.preset === sel[0].preset);
@@ -786,6 +817,41 @@ $('hInput').addEventListener('change', (e) => {
   const v = Math.round(+e.target.value);
   if (v >= 80 && v <= 210) editSelected((p) => { p.height = v; });
 });
+// 이름: 한 명 선택일 때만. 이름은 기록(track)에 보내지 않음
+const onlySelected = () => (selected.size === 1 ? state.people.find((p) => selected.has(p.id)) : null);
+let nameSaveTimer = 0;
+$('nameInput').addEventListener('input', (e) => {
+  const p = onlySelected(); if (!p) return;
+  p.name = e.target.value.trim().slice(0, 12);
+  placePerson(p);
+  clearTimeout(nameSaveTimer); nameSaveTimer = setTimeout(save, 400);
+});
+// Enter로 다음 사람. 한글 조합 중 Enter는 조합이 끝난 뒤 한 번만 넘어가게
+let pendingAdvance = null, advancedAt = 0;
+$('nameInput').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.keyCode !== 229) return;
+  if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') pendingAdvance = e.shiftKey; return; }
+  e.preventDefault();
+  if (performance.now() - advancedAt < 150) return;
+  advanceName(e.shiftKey);
+});
+$('nameInput').addEventListener('compositionend', () => {
+  if (pendingAdvance === null) return;
+  const back = pendingAdvance; pendingAdvance = null;
+  setTimeout(() => { advanceName(back); advancedAt = performance.now(); }, 0);
+});
+function advanceName(back) {
+  const p = onlySelected(); if (!p) return;
+  p.name = $('nameInput').value.trim().slice(0, 12); placePerson(p);
+  const order = [...state.people].sort((a, b) => (a.z < 0 ? a.tier : 99) - (b.z < 0 ? b.tier : 99) || a.x - b.x);
+  const i = order.indexOf(p);
+  const next = order[(i + (back ? -1 : 1) + order.length) % order.length];
+  selected.clear(); selected.add(next.id);
+  state.people.forEach(placePerson); renderSelection(); save();
+  $('nameInput').value = next.name || '';
+  $('nameInput').select();
+}
+$('nameInput').addEventListener('change', () => track('name', { named: state.people.filter((p) => p.name).length }));
 $('presetSel').addEventListener('change', (e) => {
   const k = e.target.value; if (!k) return;
   editSelected((p) => { p.preset = k; p.height = presetHeight(k, p.gender, p.id); });
@@ -795,7 +861,7 @@ function editSelected(fn) {
   scheduleVisibility(); renderPanel(); save();
   track('edit', { n: selected.size });
 }
-const toggles = { tHidden: 'hidden', tHeight: 'heights', tLabels: 'labels', tConductor: 'conductor', tMulti: 'multi', tGrid: 'grid' };
+const toggles = { tHidden: 'hidden', tNames: 'names', tHeight: 'heights', tLabels: 'labels', tConductor: 'conductor', tMulti: 'multi', tGrid: 'grid' };
 for (const [id, key] of Object.entries(toggles)) {
   $(id).addEventListener('change', (e) => {
     ui[key] = e.target.checked;
@@ -871,7 +937,9 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     if (down.last) {
       const dx = hit.point.x - down.last.x, dz = hit.point.z - down.last.z;
       if (down.pid === 'cond') {
-        const c = state.conductor; c.x += dx; c.z += dz; clampPos(c); placeConductor();
+        const c = state.conductor; c.x += dx; c.z += dz;
+        c.x = Math.max(-16, Math.min(16, c.x)); c.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D + 14, c.z));
+        placeConductor();
       } else {
         // 끈 위치(raw)는 자유롭게 움직이고, 보이는 위치는 가장 가까운 빈 자리에 붙임
         const movers = state.people.filter((p) => selected.has(p.id)).sort((a, b) => a.tier - b.tier || a.x - b.x);
@@ -896,7 +964,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     const p = state.people.find((q) => q.id === hit.object.userData.pid);
     if (p) {
       const hid = p._hidden === 2 ? ' · 얼굴 가려짐' : p._hidden === 1 ? ' · 일부 가려짐' : '';
-      tip.textContent = `${presetByKey(p.preset).name} ${p.gender === 'F' ? '여' : '남'} · ${p.height}cm${p.part !== 'U' ? ' · ' + PART_NAMES[p.part] : ''}${hid}`;
+      tip.textContent = `${p.name ? p.name + ' · ' : ''}${presetByKey(p.preset).name} ${p.gender === 'F' ? '여' : '남'} · ${p.height}cm${p.part !== 'U' ? ' · ' + PART_NAMES[p.part] : ''}${hid}`;
       const rect = view.getBoundingClientRect();
       tip.style.left = ev.clientX - rect.left + 14 + 'px'; tip.style.top = ev.clientY - rect.top + 14 + 'px';
       tip.style.display = 'block';
@@ -993,6 +1061,8 @@ function fromQuery() {
   if (FORMATIONS[q.get('f')]) state.formation = q.get('f');
   if (CHOIRS[q.get('c')]) state.choir = q.get('c');
   if (q.get('cm') === 'tall') state.centerMode = 'tall';
+  { const c = (q.get('cond') || '').split(',').map(Number); if (c.length === 2 && c.every(Number.isFinite)) state.conductor = { x: c[0], z: c[1] }; }
+  (q.get('names') || '').split(',').forEach((nm, i) => { if (state.people[i]) state.people[i].name = nm.trim().slice(0, 12); });
   assignParts(state.people, state.choir, true);
   return true;
 }
