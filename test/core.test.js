@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints, planSwap, tierZ } from '../core.js';
+import { arrange, assignParts, presetHeight, FORMATIONS, rowSeats, snapToGrid, gridKeyOf, GRID_S, gridPoints, planSwap, tierZ, isChild } from '../core.js';
 
 function team(spec) {
   // spec: [[presetKey, gender, count], ...]
@@ -118,3 +118,22 @@ assert.deepEqual(rowSeats(2, 2, 1), [-0.5, 0.5]);
   assert.equal(r.targets.get(p3.id).x, p1.x);
 }
 console.log('모든 테스트 통과');
+
+// 8. 아이들 앞으로: 키 큰 초등 고학년도 성인보다 앞줄, 줄 안에서는 가운데
+{
+  const mk = (id, preset, gender, height) => ({ id, preset, gender, height });
+  const ppl = [
+    mk(1, 'k4', 'F', 150), mk(2, 'k4', 'F', 151), mk(3, 'k4', 'M', 170), mk(4, 'k4', 'F', 160),
+    mk(5, 'k2', 'F', 163), mk(6, 'k2', 'M', 164), mk(7, 'k0', 'F', 108), mk(8, 'k1', 'M', 125),
+    mk(9, 'k4', 'M', 175), mk(10, 'k4', 'F', 158), mk(11, 'k4', 'F', 162), mk(12, 'k4', 'M', 168),
+  ];
+  assignParts(ppl, 'unison');
+  arrange(ppl, 'B', 'unison', 'small');
+  assert.ok(ppl.filter((p) => p.preset === 'k2').some((p) => p.tier === 2), '옵션 없으면 키 순서');
+  arrange(ppl, 'B', 'unison', 'small', { kidsFront: true });
+  assert.ok(ppl.filter(isChild).every((p) => p.tier === 1), '아이들 모두 1단');
+  const r1 = ppl.filter((p) => p.tier === 1).sort((a, b) => Math.abs(a.x) - Math.abs(b.x));
+  assert.ok(Math.max(...r1.filter(isChild).map((p) => Math.abs(p.x))) <= Math.min(...r1.filter((p) => !isChild(p)).map((p) => Math.abs(p.x))) + 1e-9, '아이들이 가운데');
+  console.log(' 아이들 앞으로 1단:', r1.sort((a, b) => a.x - b.x).map((p) => (isChild(p) ? '아' : '어') + p.height).join(' '));
+}
+console.log('아이들 앞으로 테스트 통과');

@@ -200,7 +200,12 @@ export function rowSeats(k, tier, s = GRID_S) {
 }
 
 // 자동 배치. 각 사람에게 x, tier, z를 넣고 경고 목록을 돌려줌
-export function arrange(people, formation, choir, centerMode = 'small') {
+// 아이들 = 유치부·초등 (k0~k2)
+export const isChild = (p) => p.preset === 'k0' || p.preset === 'k1' || p.preset === 'k2';
+
+// opts.kidsFront: 아이들을 키와 상관없이 앞줄·가운데로 (성인과 함께 서는 팀)
+export function arrange(people, formation, choir, centerMode = 'small', opts = {}) {
+  const kidsFront = !!opts.kidsFront;
   const f = FORMATIONS[formation];
   const R = f.tiers;
   const ncols = f.cols[1] - f.cols[0] + 1;
@@ -266,7 +271,7 @@ export function arrange(people, formation, choir, centerMode = 'small') {
   }
 
   // 파트마다 키 작은 사람부터 앞줄로, 줄 안에서는 센터에 가까운 자리부터
-  const byH = (a, b) => a.height - b.height || a.id - b.id;
+  const byH = (a, b) => (kidsFront ? (isChild(b) ? 1 : 0) - (isChild(a) ? 1 : 0) : 0) || a.height - b.height || a.id - b.id;
   const byPart = {}, ptr = {};
   for (const p of people) (byPart[p.part] ||= []).push(p);
   for (const pt in byPart) { byPart[pt].sort(byH); ptr[pt] = 0; }
@@ -280,6 +285,10 @@ export function arrange(people, formation, choir, centerMode = 'small') {
       const mem = byPart[pt].slice(ptr[pt], ptr[pt] + n);
       ptr[pt] += n;
       if (centerMode === 'tall') mem.reverse();
+      if (kidsFront) { // 아이들이 센터에 가까운 자리부터
+        const kids = mem.filter(isChild).sort((a, b) => a.height - b.height || a.id - b.id);
+        mem.splice(0, mem.length, ...kids, ...mem.filter((p) => !isChild(p)));
+      }
       mem.forEach((p, j) => { p.x = block[j]; p.tier = t; p.z = tierZ(t); p.manual = false; });
     }
   }
