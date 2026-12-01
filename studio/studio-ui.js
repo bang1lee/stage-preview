@@ -154,6 +154,7 @@ export function createStudioController({
   let opticsDom = null;
   let padKnob = null;
   let padActive = false;
+  let lastOpticsCardKey = '';
 
   const isStudio = () => studioState.role === 'studio';
   const activeCamCfg = () => studioState.cameras.find((c) => c.id === studioState.activeCam) || studioState.cameras[0];
@@ -266,7 +267,7 @@ export function createStudioController({
           <span class="val" id="lHouseVal">${Math.round(studioState.lighting.houseLevel * 100)}%</span>
         </div>
         <div class="studio-slider-row">
-          <label>헤이즈(빛줄기)</label>
+          <label>헤이즈 빔</label>
           <input type="range" id="lHazeSlider" min="0" max="1" step="0.02" value="${studioState.lighting.haze}">
           <span class="val" id="lHazeVal">${Math.round(studioState.lighting.haze * 100)}%</span>
         </div>
@@ -931,6 +932,7 @@ export function createStudioController({
     const next = role === 'studio' ? 'studio' : 'team';
     studioState.role = next;
     if (next === 'studio') studioState.monitorOpen = true;
+    else studioState.lighting.showHeatmap = false;
     saveStudioState();
     syncEngines();
     renderLeftPanel();
@@ -991,10 +993,13 @@ export function createStudioController({
         onBeforeCapture,
         onAfterCapture,
       });
-      // 모듈레이팅 중일 때만 설명 카드 숫자를 가볍게 갱신
-      const active = activeCamCfg();
-      if (active.modulation?.enabled && active.modulation.mode !== 'static') {
-        renderOpticsCard();
+      const snap = cameraRig.getOpticsSnapshot(studioState.activeCam);
+      if (snap) {
+        const cardKey = `${studioState.activeCam}:${Math.round(snap.optics.focalMm35)}:${snap.optics.fStop.toFixed(1)}:${snap.optics.subjectDistM.toFixed(1)}`;
+        if (cardKey !== lastOpticsCardKey) {
+          lastOpticsCardKey = cardKey;
+          renderOpticsCard();
+        }
       }
     }
   }

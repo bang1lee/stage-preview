@@ -89,10 +89,14 @@ function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgK
   ctx.arc(barH * 0.55, barH / 2, dotR, 0, Math.PI * 2);
   ctx.fill();
 
+  const compact = w < 340;
   ctx.fillStyle = '#f3f5f8';
   ctx.textAlign = 'left';
   const statusTag = isPgm ? 'PGM' : isSelected ? 'SEL' : 'STBY';
-  ctx.fillText(`${camCfg.label} · ${camCfg.name} [${statusTag}]`, barH * 1.05, barH / 2 + 0.5);
+  const titleTxt = compact
+    ? `${camCfg.label} · ${statusTag}`
+    : `${camCfg.label} · ${camCfg.name} [${statusTag}]`;
+  ctx.fillText(titleTxt, barH * 1.05, barH / 2 + 0.5);
 
   if (camCfg.modulation?.enabled && camCfg.modulation.mode !== 'static') {
     const modText = 'MOD';
@@ -111,7 +115,9 @@ function drawFramingOverlay(ctx, w, h, { camCfg, optics, isPgm, isSelected, avgK
     ctx.fillStyle = '#d9dee7';
     ctx.textAlign = 'left';
     const dofTxt = Number.isFinite(optics.dofM) ? `${optics.dofM.toFixed(1)}m` : '∞';
-    const tele = `${Math.round(optics.focalMm35)}mm (${optics.zoomRatio.toFixed(1)}x) · H${optics.hFovDeg.toFixed(0)}° · F${optics.fStop.toFixed(1)} · DoF ${dofTxt}`;
+    const tele = compact
+      ? `${Math.round(optics.focalMm35)}mm · H${optics.hFovDeg.toFixed(0)}° · DoF ${dofTxt}`
+      : `${Math.round(optics.focalMm35)}mm (${optics.zoomRatio.toFixed(1)}x) · H${optics.hFovDeg.toFixed(0)}° · F${optics.fStop.toFixed(1)} · DoF ${dofTxt}`;
     ctx.fillText(tele, 8, h - footH / 2 + 0.5);
   }
 

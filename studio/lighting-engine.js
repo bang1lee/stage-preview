@@ -429,6 +429,7 @@ export function createLightingEngine({ THREE, scene, houseLights, cfg }) {
       rig.light.castShadow = enabled && shadowSet.has(fx.id);
 
       rig.housingGroup.position.set(pos[0], pos[1], pos[2]);
+      rig.housingGroup.updateMatrixWorld(true);
       rig.headGroup.lookAt(tgt[0], tgt[1], tgt[2]);
 
       if (enabled) {

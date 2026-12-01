@@ -1694,6 +1694,7 @@ function loop(now) {
   controls.update();
   if (studioUI) {
     let prevAreaVis, prevLabelsVis, prevGridVis;
+    const savedVis = [];
     studioUI.stepFrame(dt, now / 1000, {
       renderer,
       scene,
@@ -1704,11 +1705,19 @@ function loop(now) {
         areaGroup.visible = false;
         labels.visible = false;
         gridMesh.visible = false;
+        for (const o of objs.values()) {
+          if (o.tag) { savedVis.push([o.tag, o.tag.visible]); o.tag.visible = false; }
+          if (o.marker) { savedVis.push([o.marker, o.marker.visible]); o.marker.visible = false; }
+          if (o.ring) { savedVis.push([o.ring, o.ring.visible]); o.ring.visible = false; }
+          if (o.pin) { savedVis.push([o.pin, o.pin.visible]); o.pin.visible = false; }
+        }
       },
       onAfterCapture: () => {
         areaGroup.visible = prevAreaVis;
         labels.visible = prevLabelsVis;
         gridMesh.visible = prevGridVis;
+        for (const [obj, v] of savedVis) obj.visible = v;
+        savedVis.length = 0;
       },
     });
   }
