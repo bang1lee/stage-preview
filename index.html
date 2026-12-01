@@ -6,6 +6,7 @@
 <title>무대 미리보기</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="studio/studio.css?v=20261201a">
 <style>
 :root{
   --bg:#f4f1ec; --panel:#ffffff; --ink:#1f1d1a; --muted:#6b665e; --line:#e3ded5;
@@ -202,6 +203,8 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
       </div>
     </section>
 
+    <section id="secStudio"></section>
+
     <section id="secView">
       <h2>보기</h2>
       <label class="toggle"><input type="checkbox" id="tHidden" checked> 객석(가운데·왼쪽·오른쪽)에서 얼굴이 가려지는 사람 표시</label>
@@ -228,11 +231,13 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
       <button data-view="top">위에서</button>
       <button data-view="side">옆에서</button>
     </div>
+    <div id="studioToolbar"></div>
     <button id="panelToggle">설정 접기</button>
     <div class="overlay" id="status"></div>
     <div class="overlay" id="legend"></div>
     <div id="tip"></div>
   </main>
+  <aside id="studioDock"></aside>
 </div>
 
 <div id="help" class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
@@ -304,6 +309,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
         <div class="row"><label>순서</label>
           <label class="radio"><input type="radio" name="tpart" value="1부" checked> 1부 (주일학교)</label>
           <label class="radio"><input type="radio" name="tpart" value="2부"> 2부 (각 회·단체)</label>
+          <label class="radio"><input type="radio" name="tpart" value="방송실"> 방송실 스튜디오팀</label>
         </div>
         <div class="row" id="teamPickRow"><label>팀</label><select id="teamSelect"></select></div>
         <div class="row" id="teamTypeRow"><label>팀 이름</label><input type="text" id="teamInput" maxlength="40" placeholder="예: ○○교회"></div>
@@ -356,6 +362,10 @@ import {
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap, inFormation, visibility, reduceHidden, compareFormations,
 } from './core.js?v=20261201f';
+import { createLightingEngine } from './studio/lighting-engine.js?v=20261201a';
+import { createCameraRig } from './studio/camera-rig.js?v=20261201a';
+import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261201a';
+import { createStudioController } from './studio/studio-ui.js?v=20261201a';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -376,6 +386,7 @@ let startupLocalSavedAt = 0; // 페이지를 열 때 이 기기에 원래 저장
 let teamFill = false; // 설문 인원으로 채웠음 (연령·성별은 임시)
 let lastDiffKey = ''; // 설문과 다른 점 (기록은 바뀔 때만)
 let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
+let studioUI = null;
 
 function addPerson(preset, gender) {
   const id = state.nextId++;
@@ -434,7 +445,7 @@ function track(type, data = {}) {
   if (logQueue.length > 60) flushLog();
 }
 function flushLog(final = false) {
-  if (!APP_URL || !team || !logQueue.length) return;
+  if (!APP_URL || !team || team.part === '방송실' || !logQueue.length) return;
   const body = JSON.stringify({
     session: SESSION, team: team.name, part: team.part,
     device: matchMedia('(max-width: 760px)').matches ? '휴대폰' : 'PC',
@@ -473,17 +484,21 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 view.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x3a3836);
+scene.fog = new THREE.FogExp2(0x3a3836, 0.0042);
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.minDistance = 2; controls.maxDistance = 60;
 
-scene.add(new THREE.HemisphereLight(0xfff6ea, 0x3a3229, 0.9));
+const hemi = new THREE.HemisphereLight(0xfff6ea, 0x3a3229, 0.9);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(-4, 14, 12);
 sun.castShadow = true;
@@ -491,6 +506,10 @@ sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -6, near: 1, far: 40 });
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0xffe2c4, 0.5); fill.position.set(8, 6, 10); scene.add(fill);
+
+const lightingEngine = createLightingEngine({ THREE, scene, houseLights: { hemi, sun, fill }, cfg: CFG });
+const cameraRig = createCameraRig({ THREE, scene, cfg: CFG });
+const multiviewRenderer = createMultiviewRenderer({ THREE });
 
 function textTexture(text, { color = '#3a332b', font = 'bold 84px "Noto Sans KR", sans-serif', w = 256, h = 128 } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -662,7 +681,7 @@ function noise(g, w, h, amount, alpha) {
 function buildPiano() {
   const { x0, z, w, l } = CFG.PIANO;
   const g = new THREE.Group();
-  const black = new THREE.MeshStandardMaterial({ color: 0x0c0c0c, roughness: 0.15, metalness: 0.3 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x0c0c0c, roughness: 0.12, metalness: 0.35 });
   const sh = new THREE.Shape();
   sh.moveTo(0, -w / 2); sh.lineTo(l * 0.3, -w / 2);
   sh.bezierCurveTo(l * 0.52, -w / 2, l * 0.57, -0.07 * w, l * 0.8, 0);
@@ -1096,6 +1115,7 @@ function checkVisibility() {
     o.marker.material = lvl === 2 ? MARK_RED : MARK_AMB;
   }
   renderStatus();
+  if (studioUI) studioUI.refreshImpact();
 }
 let visTimer = 0;
 const anyMoving = () => { for (const o of objs.values()) if (o.anim) return true; return false; };
@@ -1430,6 +1450,20 @@ function clampPos(o) {
   o.z = Math.max(-CFG.TIER_D * CFG.NTIER + 0.15, Math.min(CFG.FLOOR_D - 0.2, o.z));
 }
 renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (studioUI && studioUI.isStudio()) {
+    const sHit = pick(ev, studioUI.getPickables());
+    if (sHit && sHit.object.userData.studioKind) {
+      const { studioKind, studioId } = sHit.object.userData;
+      const curPos = studioUI.getObjectPos(studioKind, studioId);
+      if (curPos) {
+        controls.enabled = false;
+        const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), -curPos[1]);
+        down = { x: ev.clientX, y: ev.clientY, studio: { kind: studioKind, id: studioId }, dragging: false, plane: pl, last: planePoint(ev, pl) };
+        studioUI.selectStudioObject(studioKind, studioId);
+        return;
+      }
+    }
+  }
   if (readOnly) { down = null; return; } // 보기 전용: 화면 돌리기만
   const hit = pick(ev, personMeshes());
   down = { x: ev.clientX, y: ev.clientY, pid: hit ? hit.object.userData.pid : null, dragging: false, last: null, base: null };
@@ -1468,6 +1502,18 @@ function screenTarget(ev, grabOff) {
 }
 
 renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (down && down.studio) {
+    if (!down.dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) down.dragging = true;
+    if (!down.dragging) return;
+    $('tip').style.display = 'none';
+    const pt = planePoint(ev, down.plane);
+    if (!pt || pt.distanceTo(camera.position) > 80) return;
+    if (down.last) {
+      studioUI.moveStudioObjectDelta(down.studio.kind, down.studio.id, pt.x - down.last.x, pt.z - down.last.z);
+    }
+    down.last = pt;
+    return;
+  }
   if (down && down.pid != null) {
     if (!down.dragging && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) {
       down.dragging = true;
@@ -1537,10 +1583,31 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
       return;
     }
   }
+  if (!hit && studioUI && studioUI.isStudio()) {
+    const sHit = pick(ev, studioUI.getPickables());
+    if (sHit && sHit.object.userData.studioKind) {
+      const { studioKind, studioId } = sHit.object.userData;
+      tip.textContent = studioKind === 'camera'
+        ? `${studioId.toUpperCase()} · 눌러서 선택, 끌어서 위치 이동`
+        : studioKind === 'fixtureTarget'
+        ? `조명 조준점 · 끌어서 방향 이동`
+        : `조명 기구 · 눌러서 선택, 끌어서 위치 이동`;
+      const rect = view.getBoundingClientRect();
+      tip.style.left = ev.clientX - rect.left + 14 + 'px'; tip.style.top = ev.clientY - rect.top + 14 + 'px';
+      tip.style.display = 'block';
+      return;
+    }
+  }
   tip.style.display = 'none';
 });
 window.addEventListener('pointerup', (ev) => {
   if (!down) return;
+  if (down.studio) {
+    if (down.dragging && studioUI) studioUI.finishStudioDrag();
+    controls.enabled = true;
+    down = null;
+    return;
+  }
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5;
   if (down.dragging) {
     const movers = down.pid === 'cond' ? [state.conductor] : state.people.filter((p) => selected.has(p.id));
@@ -1568,6 +1635,11 @@ const typing = () => { const a = document.activeElement; return a && (a.tagName 
 window.addEventListener('keydown', (e) => {
   if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (studioUI && (k === '1' || k === '2' || k === '3')) {
+    studioUI.selectCamera('cam' + k, { setPgm: true });
+    e.preventDefault();
+    return;
+  }
   if ('wasdqe'.includes(k) && k.length === 1) { keys.add(k); e.preventDefault(); }
   if (e.key === 'Shift') keys.add('shift');
 });
@@ -1620,6 +1692,26 @@ function loop(now) {
     if (k >= 1) tween = null;
   }
   controls.update();
+  if (studioUI) {
+    let prevAreaVis, prevLabelsVis, prevGridVis;
+    studioUI.stepFrame(dt, now / 1000, {
+      renderer,
+      scene,
+      onBeforeCapture: () => {
+        prevAreaVis = areaGroup.visible;
+        prevLabelsVis = labels.visible;
+        prevGridVis = gridMesh.visible;
+        areaGroup.visible = false;
+        labels.visible = false;
+        gridMesh.visible = false;
+      },
+      onAfterCapture: () => {
+        areaGroup.visible = prevAreaVis;
+        labels.visible = prevLabelsVis;
+        gridMesh.visible = prevGridVis;
+      },
+    });
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
@@ -1661,6 +1753,49 @@ syncInstruments(); renderInstPanel();
 const anyManual = state.people.some((p) => p.manual);
 if (anyManual) { updateArea(); state.people.forEach(placePerson); renderPanel(); scheduleVisibility(); }
 else doArrange();
+
+function focusMainViewOnPtz(camCfg) {
+  const dir = {
+    x: Math.sin((camCfg.panDeg * Math.PI) / 180) * Math.cos((camCfg.tiltDeg * Math.PI) / 180),
+    y: Math.sin((camCfg.tiltDeg * Math.PI) / 180),
+    z: -Math.cos((camCfg.panDeg * Math.PI) / 180) * Math.cos((camCfg.tiltDeg * Math.PI) / 180),
+  };
+  const pos = new THREE.Vector3(...camCfg.pos);
+  const tgt = new THREE.Vector3(camCfg.pos[0] + dir.x * 12, camCfg.pos[1] + dir.y * 12, camCfg.pos[2] + dir.z * 12);
+  tween = { from: { pos: camera.position.clone(), tgt: controls.target.clone() }, to: { pos, tgt }, t0: performance.now() };
+  document.querySelectorAll('#views button').forEach((b) => b.classList.remove('on'));
+}
+
+function enterStudioTeamMode({ persistTeam = true } = {}) {
+  team = { name: '방송실 스튜디오팀', part: '방송실', mode: 'studio' };
+  if (persistTeam) {
+    try { localStorage.setItem(TEAM_KEY, JSON.stringify(team)); } catch (e) {}
+  }
+  $('teamModal').hidden = true;
+  setReadOnly(false);
+  if (studioUI) studioUI.setRole('studio');
+  renderTeamLabel();
+  setSaveStatus('스튜디오 모드 · 이 기기 & JSON 프리셋 저장');
+}
+
+studioUI = createStudioController({
+  lightingEngine,
+  cameraRig,
+  multiview: multiviewRenderer,
+  getPeople: () => state.people,
+  getConductor: () => state.conductor,
+  onResizeRequest: () => setTimeout(resize, 20),
+  onFocusMainCamera: focusMainViewOnPtz,
+  onSwitchToStudioRole: () => enterStudioTeamMode({ persistTeam: true }),
+});
+if (query.get('role') === 'studio' || query.get('studio') === '1') {
+  enterStudioTeamMode({ persistTeam: false });
+} else if (team && team.part === '방송실' && query.get('role') !== 'team') {
+  studioUI.setRole('studio');
+} else if (query.get('role') === 'team') {
+  studioUI.setRole('team');
+}
+
 track('open', { mobile: matchMedia('(max-width: 760px)').matches });
 
 // ---------- 도움말·튜토리얼 ----------
@@ -1759,6 +1894,18 @@ function pickedTeam() {
 }
 function renderTeamPicker() {
   const part = pickedPart();
+  const isStudioPick = part === '방송실';
+  $('teamPickRow').style.display = isStudioPick ? 'none' : '';
+  if (isStudioPick) {
+    $('teamTypeRow').style.display = 'none';
+    $('teamLoadRow').style.display = 'none';
+    $('teamMsg').textContent = '무대 조명 설계, PTZ 카메라 3대 화각/모듈레이팅, 우측 멀티뷰 모니터를 조작합니다. 서버(설문/시트)에는 기록을 보내지 않아요.';
+    $('teamGo').disabled = false;
+    $('teamGo').textContent = '스튜디오 모드로 시작';
+    $('teamErr').textContent = '';
+    return;
+  }
+  $('teamGo').textContent = '다음';
   const list = (teamList || []).filter((t) => t.part === part);
   const sel = $('teamSelect');
   sel.innerHTML = '';
@@ -1770,6 +1917,7 @@ function renderTeamPicker() {
   updateTeamForm();
 }
 function updateTeamForm() {
+  if (pickedPart() === '방송실') return;
   const typing = $('teamSelect').value === OTHER;
   $('teamTypeRow').style.display = typing ? '' : 'none';
   const { t } = pickedTeam();
@@ -1876,7 +2024,11 @@ $('viewOnly').addEventListener('click', () => {
   const { t, part, name, resp } = pending;
   finishTeam({ name, part, pin: null, mode: 'view' }, { t, server: resp });
 });
-$('teamGo').addEventListener('click', () => { const { t, part, name } = pickedTeam(); if (name) startTeam(t, part, name); });
+$('teamGo').addEventListener('click', () => {
+  if (pickedPart() === '방송실') { enterStudioTeamMode({ persistTeam: true }); return; }
+  const { t, part, name } = pickedTeam();
+  if (name) startTeam(t, part, name);
+});
 
 
 // ---- 팀 열기 마무리: 저장된 배치 > 이 기기 저장 > 설문 값 > 기본 ----
@@ -1924,6 +2076,7 @@ function finishTeam(nt, { t = null, server = null } = {}) {
     seedDefault(); applyState(state); scheduleServerSave();
   }
   setSaveStatus(nt.mode === 'edit' && server && server.updatedAt ? `모든 기기에 저장됨 ${hhmm(server.updatedAt)}` : '');
+  if (studioUI) studioUI.setRole('team');
   renderTeamLabel();
   track('team', { mode: nt.mode, fromList: !!t, survey: !!(t && t.survey), changed: !!prev && (prev.name !== nt.name), hadSaved: !!srv });
   flushLog();
@@ -1943,7 +2096,7 @@ $('roEdit').addEventListener('click', () => $('editTeam').click());
 const hhmm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function setSaveStatus(t) { $('saveStatus').textContent = t; }
 function scheduleServerSave() {
-  if (!APP_URL || !team || team.mode !== 'edit' || readOnly || !serverSync) return;
+  if (!APP_URL || !team || team.part === '방송실' || team.mode !== 'edit' || readOnly || !serverSync) return;
   const pin = getPin(team.part, team.name); if (!pin) return;
   clearTimeout(serverTimer); setSaveStatus('저장 중…');
   serverTimer = setTimeout(async () => {
@@ -1959,8 +2112,15 @@ function scheduleServerSave() {
   }, 3000);
 }
 function renderTeamLabel() {
+  if (team && team.part === '방송실') {
+    $('teamLabel').textContent = '방송실 스튜디오팀';
+    $('editTeam').hidden = true;
+    $('basisNote').textContent = '방송실 스튜디오 · 조명 영향도 + PTZ 3채널 멀티뷰 시뮬레이터';
+    return;
+  }
   $('teamLabel').textContent = team ? `${team.part} · ${team.name}${team.mode === 'view' ? ' · 보기 전용' : ''}` : '팀을 골라 주세요';
   $('editTeam').hidden = !(team && team.mode === 'view' && APP_URL);
+  $('basisNote').textContent = '참고용 · 방송실은 설문의 배치(A~G)와 합창 형태를 기준으로 준비해요';
 }
 function startTourIfNew() {
   let seen = false;
@@ -1969,11 +2129,11 @@ function startTourIfNew() {
 }
 $('changeTeam').addEventListener('click', openTeamModal);
 renderTeamLabel();
-if (!APP_URL || !team || team.mode !== 'edit') serverSync = true;
+if (!APP_URL || !team || team.part === '방송실' || team.mode !== 'edit') serverSync = true;
 // 시작: 팀을 아직 안 골랐으면 팀 고르기(꼭 해야 함). 골랐으면 서버의 더 새 저장을 받아 옴. 주소에 team=0이면 건너뜀(확인용)
-if (!team && query.get('team') !== '0') setTimeout(openTeamModal, 300);
+if (!team && query.get('team') !== '0' && query.get('role') !== 'studio' && query.get('studio') !== '1') setTimeout(openTeamModal, 300);
 else {
-  if (team) {
+  if (team && team.part !== '방송실') {
     setReadOnly(team.mode === 'view');
     if (APP_URL) {
       api('open', { part: team.part, name: team.name, pin: team.mode === 'edit' ? getPin(team.part, team.name) : '' }).then((r) => {
@@ -1997,7 +2157,19 @@ else {
   if (!tourSeen && query.get('tour') !== '0') setTimeout(() => tourShow(0), 700);
 }
 if (query.get('tour') === '1') setTimeout(() => tourShow(+(query.get('step') || 0)), 700);
-if (query.get('debug') === '1') window.__sim = { get state() { return state; }, objs, camera, renderer, THREE };
+if (query.get('debug') === '1') {
+  window.__sim = {
+    get state() { return state; },
+    objs,
+    camera,
+    renderer,
+    THREE,
+    lightingEngine,
+    cameraRig,
+    multiviewRenderer,
+    studioUI,
+  };
+}
 </script>
 </body>
 </html>

@@ -90,3 +90,17 @@ python -m http.server 8765
 - 사람은 고른 배치(노란 영역) 안의 자리에만 놓임 (바닥·안 쓰는 칸/단 불가). 지휘자·악기는 바닥에서 자유.
 - 3D 화면 위에 '참고용 · 방송실은 설문의 배치(A~G)와 합창 형태를 기준으로 준비해요' 문구 고정 (캡처에도 찍힘).
 - 설문 팀이 배치·합창 형태·인원을 설문과 다르게 바꾸면 안내(12/20까지 설문 응답 수정) + 기록 'surveyDiff'.
+
+## 방송실 스튜디오 · 조명 설계 · PTZ 3채널 멀티뷰 (`feat/studio-lighting-ptz`)
+
+기존 `main` 스켈레톤(`core.js`, `teams.json`, `textures/carpet.jpg`, `test/core.test.js`)을 보존한 상태에서 방송실 스튜디오팀용 조명/PTZ 카메라 프리비즈 확장 브랜치입니다.
+
+- **바로 스튜디오 모드로 열기**: `?role=studio` (또는 팀 모달에서 `방송실 스튜디오팀` 선택)
+- **일반 참가팀 모드**: 기존 1부/2부 팀은 `화각 범위(CAM 1~3)` 토글과 조명 영향 요약·읽기 전용 모니터 확인만 가능하고 조명/PTZ 컨트롤은 잠김.
+- **추가 모듈 (`studio/`)**:
+  - `studio/optics.js` — 센서 프리셋, 화각·배율·피사계 심도(DoF)·프레이밍 설명, Kelvin→RGB, WB 색편향, 조도·역광 영향도 계산, PTZ 모듈레이션 커브 (`npm test`에 포함)
+  - `studio/lighting-engine.js` — 무대 트러스 3열, 조명 기구 최대 8대(Spot/Wash/Back/Cyc), 볼류메트릭 빔 콘, 2D 조도 히트맵, 조명 씬 프리셋 5종
+  - `studio/camera-rig.js` — PTZ 3채널(`CAM 1~3`), 3D 화각 프러스텀/커버리지, 조이스틱/슬라이더/샷 프리셋/설치 위치 프리셋, 뷰 모듈레이팅
+  - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학 HUD)
+  - `studio/studio-ui.js`, `studio/studio.css` — 우측 토글 멀티뷰 모니터 도크, 좌측 미니 조명 설계 툴, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
+- **설계/의도 문서**: [docs/intent/studio-lighting-ptz.md](docs/intent/studio-lighting-ptz.md), [docs/architecture-roadmap.md](docs/architecture-roadmap.md)
