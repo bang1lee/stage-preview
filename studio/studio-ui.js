@@ -5,19 +5,41 @@ import {
   DEMO_TRACK_DURATION_SEC,
   parseTimecode,
   formatTimecode,
-  normalizeCue,
-  sortCues,
-  parseCueSheetText,
-  exportCueSheetCsv,
+  normalizeMarker,
+  sortMarkers,
+  defaultDemoMarkers,
+  findNearestMarker,
+  normalizeCameraCue,
+  sortCameraCues,
+  defaultDemoCameraCues,
+  upsertCameraCueAtTime,
+  parseCameraCueText,
+  exportCameraCueCsv,
+  normalizeLightingCue,
+  sortLightingCues,
+  defaultDemoLightingCues,
+  upsertLightingCueAtTime,
+  parseLightingCueText,
+  exportLightingCueCsv,
+  autoAssignCamerasToMarkers,
+  autoAssignLightingToMarkers,
+  splitLegacyCueSheet,
   findActiveCue,
   findNextCue,
-  defaultDemoCueSheet,
   createDemoTrackBlobUrl,
   decodeAudioPeaks,
   extractWaveformPeaksFromPcm,
 } from './cue-sheet.js';
 
 const STUDIO_STORE_KEY = 'stage-studio-v1';
+
+function escHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export function defaultStudioState() {
   return {
@@ -32,9 +54,13 @@ export function defaultStudioState() {
     cameras: defaultCamerasState(),
     cueSheet: {
       trackName: '',
-      autoFollow: true,
       durationSec: DEMO_TRACK_DURATION_SEC,
-      cues: defaultDemoCueSheet(),
+      autoFollowCam: true,
+      autoFollowLight: true,
+      snapToMarker: true,
+      markers: defaultDemoMarkers(),
+      cameraCues: defaultDemoCameraCues(),
+      lightingCues: defaultDemoLightingCues(),
     },
   };
 }
@@ -96,11 +122,27 @@ function mergeStudioState(raw) {
     });
   }
   if (raw.cueSheet && typeof raw.cueSheet === 'object') {
+    const rawSheet = raw.cueSheet;
+    const hasSeparated = Array.isArray(rawSheet.cameraCues) || Array.isArray(rawSheet.lightingCues);
+    const migrated = !hasSeparated && Array.isArray(rawSheet.cues)
+      ? splitLegacyCueSheet(rawSheet.cues)
+      : null;
+    const legacyAuto = typeof rawSheet.autoFollow === 'boolean' ? rawSheet.autoFollow : true;
     out.cueSheet = {
-      trackName: String(raw.cueSheet.trackName || '').slice(0, 80),
-      autoFollow: typeof raw.cueSheet.autoFollow === 'boolean' ? raw.cueSheet.autoFollow : true,
-      durationSec: clamp(Number(raw.cueSheet.durationSec || DEMO_TRACK_DURATION_SEC), 4, 3600),
-      cues: Array.isArray(raw.cueSheet.cues) ? sortCues(raw.cueSheet.cues) : defaultDemoCueSheet(),
+      trackName: String(rawSheet.trackName || '').slice(0, 80),
+      durationSec: clamp(Number(rawSheet.durationSec || DEMO_TRACK_DURATION_SEC), 4, 3600),
+      autoFollowCam: typeof rawSheet.autoFollowCam === 'boolean' ? rawSheet.autoFollowCam : legacyAuto,
+      autoFollowLight: typeof rawSheet.autoFollowLight === 'boolean' ? rawSheet.autoFollowLight : legacyAuto,
+      snapToMarker: typeof rawSheet.snapToMarker === 'boolean' ? rawSheet.snapToMarker : true,
+      markers: Array.isArray(rawSheet.markers)
+        ? sortMarkers(rawSheet.markers)
+        : (migrated ? migrated.markers : defaultDemoMarkers()),
+      cameraCues: Array.isArray(rawSheet.cameraCues)
+        ? sortCameraCues(rawSheet.cameraCues)
+        : (migrated ? migrated.cameraCues : defaultDemoCameraCues()),
+      lightingCues: Array.isArray(rawSheet.lightingCues)
+        ? sortLightingCues(rawSheet.lightingCues)
+        : (migrated ? migrated.lightingCues : defaultDemoLightingCues()),
     };
   }
   return out;
@@ -185,10 +227,10 @@ export function createStudioController({
   let padActive = false;
   let lastOpticsCardKey = '';
 
-  // ---------- 음악 원음 & 큐시트 재생 상태 (DOM 리렌더와 분리) ----------
+  // ---------- 음악 원음 & 분리 큐시트 재생 상태 (DOM 리렌더와 분리) ----------
   const audioEl = document.createElement('audio');
   audioEl.preload = 'metadata';
-  let dockTab = 'ptz'; // 'ptz' | 'cue'
+  let dockTab = 'ptz'; // 'ptz' | 'cam_cue' | 'light_cue'
   let audioObjectUrl = null;
   let audioLoaded = false;
   let audioTrackLabel = studioState.cueSheet.trackName || '';
@@ -199,23 +241,39 @@ export function createStudioController({
   let virtualTimeSec = 0;
   let useAudioClock = false;
   let recording = false;
-  let lastTriggeredCueId = null;
-  let showCuePaste = false;
-  let cueIoMessage = '';
+  let autoAssignMode = 'smart';
+  let punchShotId = '';
+  let punchTransition = 'cut';
+  let lastTriggeredCamCueId = null;
+  let lastTriggeredLightCueId = null;
+  let showCamPaste = false;
+  let showLightPaste = false;
+  let camCueIoMessage = '';
+  let lightCueIoMessage = '';
   let lastWaveDrawMs = 0;
-  let lastScrolledCueId = null;
+  let lastScrolledCamCueId = null;
+  let lastScrolledLightCueId = null;
+  let lastRenderedDockTab = dockTab;
 
   const isStudio = () => studioState.role === 'studio';
   const activeCamCfg = () => studioState.cameras.find((c) => c.id === studioState.activeCam) || studioState.cameras[0];
   const selectedFixture = () => studioState.lighting.fixtures.find((f) => f.id === selectedFixtureId) || studioState.lighting.fixtures[0] || null;
+  const isCueTab = (tab = dockTab) => tab === 'cam_cue' || tab === 'light_cue';
 
   function getCueDurationSec() {
     if (audioLoaded && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
       return audioEl.duration;
     }
-    const cues = studioState.cueSheet.cues || [];
-    const lastCueTime = cues.length ? cues[cues.length - 1].timeSec : 0;
-    return Math.max(studioState.cueSheet.durationSec || DEMO_TRACK_DURATION_SEC, lastCueTime + 6);
+    const camCues = studioState.cueSheet.cameraCues || [];
+    const lightCues = studioState.cueSheet.lightingCues || [];
+    const markers = studioState.cueSheet.markers || [];
+    const maxTime = Math.max(
+      0,
+      camCues.length ? camCues[camCues.length - 1].timeSec : 0,
+      lightCues.length ? lightCues[lightCues.length - 1].timeSec : 0,
+      markers.length ? markers[markers.length - 1].timeSec : 0,
+    );
+    return Math.max(studioState.cueSheet.durationSec || DEMO_TRACK_DURATION_SEC, maxTime + 6);
   }
 
   function getCurrentTimeSec() {
@@ -241,12 +299,12 @@ export function createStudioController({
     drawWaveformCanvas();
   });
 
-  function applyLightingPresetSilent(presetId) {
+  function applyLightingPresetSilent(presetId, { houseLevel = null, haze = null } = {}) {
     const p = LIGHTING_PRESETS[presetId];
     if (!p) return;
     studioState.lighting.presetId = p.id;
-    studioState.lighting.houseLevel = p.houseLevel;
-    studioState.lighting.haze = p.haze;
+    studioState.lighting.houseLevel = houseLevel !== null && Number.isFinite(houseLevel) ? houseLevel : p.houseLevel;
+    studioState.lighting.haze = haze !== null && Number.isFinite(haze) ? haze : p.haze;
     studioState.lighting.fixtures = p.fixtures.map((f) => ({ ...f, pos: [...f.pos], target: [...f.target] }));
     selectedFixtureId = studioState.lighting.fixtures[0]?.id || null;
     saveStudioState();
@@ -282,7 +340,7 @@ export function createStudioController({
     if (dockTab === 'ptz') renderOpticsCard();
   }
 
-  function applyCueAction(cue, { triggerMix = true } = {}) {
+  function applyCameraCueAction(cue, { triggerMix = true } = {}) {
     if (!cue) return;
     const prevPgm = studioState.pgmCam;
     if (triggerMix && cue.transition === 'mix' && prevPgm !== cue.camId) {
@@ -292,22 +350,55 @@ export function createStudioController({
     studioState.activeCam = cue.camId;
     const camCfg = studioState.cameras.find((c) => c.id === cue.camId);
     if (cue.shotId && camCfg) applyShotToCam(camCfg, cue.shotId);
-    if (cue.lightingPreset && LIGHTING_PRESETS[cue.lightingPreset] && studioState.lighting.presetId !== cue.lightingPreset) {
-      applyLightingPresetSilent(cue.lightingPreset);
-    } else {
-      syncEngines();
-    }
+    syncEngines();
     syncDockCamClassesLite();
   }
 
-  function evaluateCueTimeline(tSec, { force = false } = {}) {
-    const cues = studioState.cueSheet.cues || [];
-    const active = findActiveCue(cues, tSec);
-    if (active && (force || active.id !== lastTriggeredCueId)) {
-      lastTriggeredCueId = active.id;
-      applyCueAction(active, { triggerMix: !force });
-    } else if (!active && force) {
-      lastTriggeredCueId = null;
+  function applyLightingCueAction(cue) {
+    if (!cue || !cue.lightingPreset || !LIGHTING_PRESETS[cue.lightingPreset]) return;
+    applyLightingPresetSilent(cue.lightingPreset, {
+      houseLevel: cue.houseLevel,
+      haze: cue.haze,
+    });
+  }
+
+  function evaluateCueTimelines(tSec, { force = false } = {}) {
+    if (studioState.cueSheet.autoFollowCam) {
+      const camCues = studioState.cueSheet.cameraCues || [];
+      const activeCam = findActiveCue(camCues, tSec);
+      if (activeCam && (force || activeCam.id !== lastTriggeredCamCueId)) {
+        lastTriggeredCamCueId = activeCam.id;
+        applyCameraCueAction(activeCam, { triggerMix: !force });
+      } else if (!activeCam && force) {
+        lastTriggeredCamCueId = null;
+      }
+    }
+    if (studioState.cueSheet.autoFollowLight) {
+      const lightCues = studioState.cueSheet.lightingCues || [];
+      const activeLight = findActiveCue(lightCues, tSec);
+      if (activeLight && (force || activeLight.id !== lastTriggeredLightCueId)) {
+        lastTriggeredLightCueId = activeLight.id;
+        applyLightingCueAction(activeLight);
+      } else if (!activeLight && force) {
+        lastTriggeredLightCueId = null;
+      }
+    }
+  }
+
+  function syncListActiveState(listEl, activeCue, lastScrolledId, setLastScrolled) {
+    if (!listEl) return;
+    let activeRow = null;
+    listEl.querySelectorAll('.cue-item').forEach((row) => {
+      const isAct = Boolean(activeCue && row.dataset.cueid === activeCue.id);
+      row.classList.toggle('active', isAct);
+      if (isAct) activeRow = row;
+    });
+    if (activeRow && activeCue.id !== lastScrolledId) {
+      setLastScrolled(activeCue.id);
+      const top = activeRow.offsetTop - listEl.offsetTop;
+      const bottom = top + activeRow.offsetHeight;
+      if (top < listEl.scrollTop) listEl.scrollTop = top;
+      else if (bottom > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = bottom - listEl.clientHeight;
     }
   }
 
@@ -315,9 +406,13 @@ export function createStudioController({
     if (!dockEl) return;
     const t = getCurrentTimeSec();
     const dur = getCueDurationSec();
-    const cues = studioState.cueSheet.cues || [];
-    const active = findActiveCue(cues, t);
-    const next = findNextCue(cues, t);
+    const camCues = studioState.cueSheet.cameraCues || [];
+    const lightCues = studioState.cueSheet.lightingCues || [];
+    const markers = studioState.cueSheet.markers || [];
+    const activeCamCue = findActiveCue(camCues, t);
+    const activeLightCue = findActiveCue(lightCues, t);
+    const nextCamCue = findNextCue(camCues, t);
+    const nextLightCue = findNextCue(lightCues, t);
 
     const playBtn = document.getElementById('cueMiniPlayBtn');
     if (playBtn) {
@@ -335,33 +430,44 @@ export function createStudioController({
     }
     const titleEl = document.getElementById('cueActiveTitle');
     if (titleEl) {
-      titleEl.textContent = active ? `${active.camId.toUpperCase()} · ${active.label}` : '대기 중 (큐 없음)';
+      const camTxt = activeCamCue ? `${activeCamCue.camId.toUpperCase()} ${activeCamCue.label}` : '카메라 대기';
+      const lightName = activeLightCue ? (LIGHTING_PRESETS[activeLightCue.lightingPreset]?.name || activeLightCue.lightingPreset) : '조명 고정';
+      titleEl.textContent = `${camTxt} · ${lightName}`;
     }
     const nextEl = document.getElementById('cueNextBadge');
     if (nextEl) {
-      if (next) {
-        nextEl.textContent = `다음 ${next.cue.camId.toUpperCase()} · ${next.inSec.toFixed(1)}s`;
-        nextEl.classList.toggle('soon', next.inSec <= 3.5);
+      const nextTarget = dockTab === 'light_cue' ? nextLightCue : nextCamCue;
+      if (nextTarget) {
+        const tag = dockTab === 'light_cue'
+          ? (LIGHTING_PRESETS[nextTarget.cue.lightingPreset]?.name || '조명')
+          : nextTarget.cue.camId.toUpperCase();
+        nextEl.textContent = `다음 ${tag} · ${nextTarget.inSec.toFixed(1)}s`;
+        nextEl.classList.toggle('soon', nextTarget.inSec <= 3.5);
       } else {
         nextEl.textContent = '마지막 큐';
         nextEl.classList.remove('soon');
       }
     }
-    const listEl = document.getElementById('cueList');
-    if (listEl) {
-      let activeRow = null;
-      listEl.querySelectorAll('.cue-item').forEach((row) => {
-        const isAct = Boolean(active && row.dataset.cueid === active.id);
-        row.classList.toggle('active', isAct);
-        if (isAct) activeRow = row;
+
+    syncListActiveState(
+      document.getElementById('camCueList'),
+      activeCamCue,
+      lastScrolledCamCueId,
+      (id) => { lastScrolledCamCueId = id; },
+    );
+    syncListActiveState(
+      document.getElementById('lightCueList'),
+      activeLightCue,
+      lastScrolledLightCueId,
+      (id) => { lastScrolledLightCueId = id; },
+    );
+
+    const markerListEl = document.getElementById('markerList');
+    if (markerListEl) {
+      const nearMk = findNearestMarker(markers, t, 0.4);
+      markerListEl.querySelectorAll('.marker-item').forEach((row) => {
+        row.classList.toggle('near', Boolean(nearMk && row.dataset.markerid === nearMk.id));
       });
-      if (activeRow && active.id !== lastScrolledCueId) {
-        lastScrolledCueId = active.id;
-        const top = activeRow.offsetTop - listEl.offsetTop;
-        const bottom = top + activeRow.offsetHeight;
-        if (top < listEl.scrollTop) listEl.scrollTop = top;
-        else if (bottom > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = bottom - listEl.clientHeight;
-      }
     }
   }
 
@@ -369,7 +475,7 @@ export function createStudioController({
     const cv = document.getElementById('cueWaveCanvas');
     if (!cv) return;
     const w = Math.max(200, Math.round(cv.clientWidth || 320));
-    const h = 76;
+    const h = 88;
     if (cv.width !== w || cv.height !== h) {
       cv.width = w;
       cv.height = h;
@@ -377,52 +483,96 @@ export function createStudioController({
     const ctx = cv.getContext('2d');
     if (!ctx) return;
 
-    const dur = getCueDurationSec();
+    const dur = Math.max(0.1, getCueDurationSec());
     const t = getCurrentTimeSec();
-    const prog = clamp(t / Math.max(0.1, dur), 0, 1);
+    const prog = clamp(t / dur, 0, 1);
 
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#0d0f12';
     ctx.fillRect(0, 0, w, h);
 
-    // 파형 막대
+    // 1) 상단 레인 (y: 2..15): 카메라 큐 구간 컬러 바
+    const camColors = { cam1: '#ef4444', cam2: '#38bdf8', cam3: '#f59e0b' };
+    const camCues = studioState.cueSheet.cameraCues || [];
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.fillRect(0, 2, w, 12);
+    for (let i = 0; i < camCues.length; i++) {
+      const cue = camCues[i];
+      const nextTime = i + 1 < camCues.length ? camCues[i + 1].timeSec : dur;
+      const x1 = clamp((cue.timeSec / dur) * w, 0, w - 2);
+      const x2 = clamp((nextTime / dur) * w, x1 + 3, w);
+      const col = camColors[cue.camId] || '#ffffff';
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.28;
+      ctx.fillRect(x1, 3, Math.max(2, x2 - x1 - 1), 10);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(x1, 2, 2, 13);
+    }
+
+    // 2) 중앙 영역 (y: 18..69): 오디오 파형 막대
     const peaks = waveformPeaks || [];
     const n = peaks.length || 1;
     const barW = w / n;
-    const midY = h * 0.54;
-    const maxAmp = h * 0.34;
+    const midY = 44;
+    const maxAmp = 22;
     for (let i = 0; i < n; i++) {
       const x = i * barW;
       const amp = Math.max(2, peaks[i] * maxAmp);
       const played = i / n <= prog;
-      ctx.fillStyle = played ? '#38bdf8' : '#2d3442';
+      ctx.fillStyle = played ? '#38bdf8' : '#2b3240';
       ctx.fillRect(x, midY - amp, Math.max(1, barW - 1), amp * 2);
     }
 
-    // 큐 마커 (상단 핀)
-    const camColors = { cam1: '#ef4444', cam2: '#38bdf8', cam3: '#f59e0b' };
-    for (const cue of studioState.cueSheet.cues || []) {
-      const cx = clamp((cue.timeSec / Math.max(0.1, dur)) * w, 2, w - 2);
-      const col = camColors[cue.camId] || '#ffffff';
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.4;
+    // 3) 음악 기점 마커 (민트 점선 + 중앙 다이아몬드)
+    for (const m of studioState.cueSheet.markers || []) {
+      const mx = clamp((m.timeSec / dur) * w, 3, w - 3);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.52)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
       ctx.beginPath();
-      ctx.moveTo(cx, 10);
-      ctx.lineTo(cx, h - 2);
+      ctx.moveTo(mx, 15);
+      ctx.lineTo(mx, 72);
       ctx.stroke();
+      ctx.restore();
 
-      ctx.fillStyle = col;
+      ctx.fillStyle = '#34d399';
       ctx.beginPath();
-      ctx.moveTo(cx - 4, 2);
-      ctx.lineTo(cx + 4, 2);
-      ctx.lineTo(cx, 9);
+      ctx.moveTo(mx, 16);
+      ctx.lineTo(mx + 4, 21);
+      ctx.lineTo(mx, 26);
+      ctx.lineTo(mx - 4, 21);
       ctx.closePath();
       ctx.fill();
     }
 
-    // 현재 재생 헤드
+    // 4) 하단 레인 (y: 74..86): 조명 큐 구간 컬러 바
+    const lightColors = {
+      rehearsal: '#94a3b8',
+      broadcast: '#60a5fa',
+      concert_warm: '#f59e0b',
+      solo_focus: '#a855f7',
+      dramatic: '#22d3ee',
+    };
+    const lightCues = studioState.cueSheet.lightingCues || [];
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.fillRect(0, 74, w, 12);
+    for (let i = 0; i < lightCues.length; i++) {
+      const lc = lightCues[i];
+      const nextTime = i + 1 < lightCues.length ? lightCues[i + 1].timeSec : dur;
+      const x1 = clamp((lc.timeSec / dur) * w, 0, w - 2);
+      const x2 = clamp((nextTime / dur) * w, x1 + 3, w);
+      const col = lightColors[lc.lightingPreset] || '#cbd5e1';
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.34;
+      ctx.fillRect(x1, 75, Math.max(2, x2 - x1 - 1), 10);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(x1, 73, 2, 13);
+    }
+
+    // 5) 현재 재생 헤드
     const px = clamp(prog * w, 1, w - 1);
-    ctx.strokeStyle = '#e5484d';
+    ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(px, 0);
@@ -437,9 +587,10 @@ export function createStudioController({
     if (audioLoaded) {
       try { audioEl.currentTime = t; } catch (e) {}
     }
-    lastTriggeredCueId = null;
-    if (applyCue && studioState.cueSheet.autoFollow) {
-      evaluateCueTimeline(t, { force: true });
+    lastTriggeredCamCueId = null;
+    lastTriggeredLightCueId = null;
+    if (applyCue) {
+      evaluateCueTimelines(t, { force: true });
     }
     updateTransportUi();
     drawWaveformCanvas();
@@ -469,9 +620,7 @@ export function createStudioController({
     } else {
       useAudioClock = false;
     }
-    if (studioState.cueSheet.autoFollow) {
-      evaluateCueTimeline(getCurrentTimeSec(), { force: true });
-    }
+    evaluateCueTimelines(getCurrentTimeSec(), { force: true });
     updateTransportUi();
   }
 
@@ -505,8 +654,14 @@ export function createStudioController({
     audioTrackLabel = '리허설 데모 원음 (48초)';
     studioState.cueSheet.trackName = audioTrackLabel;
     studioState.cueSheet.durationSec = durationSec;
-    if (!studioState.cueSheet.cues.length) {
-      studioState.cueSheet.cues = defaultDemoCueSheet();
+    if (!studioState.cueSheet.markers.length) {
+      studioState.cueSheet.markers = defaultDemoMarkers();
+    }
+    if (!studioState.cueSheet.cameraCues.length) {
+      studioState.cueSheet.cameraCues = defaultDemoCameraCues();
+    }
+    if (!studioState.cueSheet.lightingCues.length) {
+      studioState.cueSheet.lightingCues = defaultDemoLightingCues();
     }
     saveStudioState();
     seekTo(0, { applyCue: true });
@@ -524,7 +679,8 @@ export function createStudioController({
     audioLoaded = true;
     audioTrackLabel = file.name;
     studioState.cueSheet.trackName = file.name.slice(0, 80);
-    cueIoMessage = `원음 불러옴: ${file.name}`;
+    camCueIoMessage = `원음 불러옴: ${file.name}`;
+    lightCueIoMessage = `원음 불러옴: ${file.name}`;
     try {
       const buf = await file.arrayBuffer();
       const decoded = await decodeAudioPeaks(buf, 160);
@@ -980,94 +1136,582 @@ export function createStudioController({
   }
 
   const SHOT_NAMES = Object.fromEntries(SHOT_PRESETS.map((s) => [s.id, s.name]));
+  const CAM_CYCLE = { cam1: 'cam2', cam2: 'cam3', cam3: 'cam1' };
 
-  function renderCueListMarkup() {
-    const cues = studioState.cueSheet.cues || [];
-    const curT = getCurrentTimeSec();
-    const active = findActiveCue(cues, curT);
-    const studioMode = isStudio();
-    if (!cues.length) {
-      return '<div style="font-size:12px;color:#8f98a8;padding:8px">큐가 없습니다. 아래에서 추가하거나 샘플 큐시트를 불러오세요.</div>';
+  function syncDockTabCounts() {
+    if (!dockEl) return;
+    const camBtn = dockEl.querySelector('[data-docktab="cam_cue"]');
+    if (camBtn) camBtn.textContent = `카메라 큐 (${studioState.cueSheet.cameraCues.length})`;
+    const lightBtn = dockEl.querySelector('[data-docktab="light_cue"]');
+    if (lightBtn) lightBtn.textContent = `조명 큐 (${studioState.cueSheet.lightingCues.length})`;
+  }
+
+  function findCueForMarker(marker) {
+    if (!marker) return null;
+    return (studioState.cueSheet.cameraCues || []).find(
+      (c) => c.markerId === marker.id || Math.abs(c.timeSec - marker.timeSec) <= 0.25,
+    ) || null;
+  }
+
+  function dropMusicMarker(customLabel = '') {
+    const t = Math.round(getCurrentTimeSec() * 10) / 10;
+    const markers = studioState.cueSheet.markers || [];
+    const near = findNearestMarker(markers, t, 0.25);
+    let targetMarker = near;
+    if (near) {
+      if (customLabel) {
+        near.label = String(customLabel).trim().slice(0, 48);
+        studioState.cueSheet.markers = sortMarkers(markers);
+      }
+      camCueIoMessage = `${formatTimecode(near.timeSec)} 기점("${near.label}")이 이미 있습니다.`;
+    } else {
+      targetMarker = normalizeMarker({
+        id: `mk_${Date.now().toString(36)}`,
+        timeSec: t,
+        label: customLabel || `기점 ${markers.length + 1}`,
+      }, markers.length);
+      studioState.cueSheet.markers = sortMarkers([...markers, targetMarker]);
+      camCueIoMessage = `${formatTimecode(t)} 음악 기점을 마킹했어요. [1/2/3]이나 자동 배치를 눌러 카메라를 지정하세요.`;
     }
-    return cues.map((c) => {
-      const tags = [
-        c.shotId ? (SHOT_NAMES[c.shotId] || c.shotId) : '',
-        c.lightingPreset ? (LIGHTING_PRESETS[c.lightingPreset]?.name || c.lightingPreset) : '',
-        c.transition === 'mix' ? '디졸브' : '컷',
-        c.note || '',
-      ].filter(Boolean).join(' · ');
+    saveStudioState();
+    if (studioState.monitorOpen) {
+      if (dockTab === 'cam_cue') {
+        refreshMarkerListDom();
+        const msgEl = document.getElementById('camCueIoMsg');
+        if (msgEl) msgEl.textContent = camCueIoMessage;
+      }
+      if (isCueTab()) drawWaveformCanvas();
+      updateTransportUi();
+    }
+    return targetMarker;
+  }
+
+  function assignCameraToMarker(markerId, camId, { shotId = punchShotId, transition = punchTransition } = {}) {
+    if (!['cam1', 'cam2', 'cam3'].includes(camId)) return null;
+    const marker = (studioState.cueSheet.markers || []).find((m) => m.id === markerId);
+    if (!marker) return null;
+
+    let resolvedShot = shotId || '';
+    if (!resolvedShot) {
+      const label = String(marker.label || '');
+      if (camId === 'cam2' && /피아노|반주|건반/.test(label)) resolvedShot = 'piano';
+      else if (camId === 'cam2' && /지휘|사인/.test(label)) resolvedShot = 'conductor';
+      else if (camId === 'cam3' && /솔로|독창|클로즈/.test(label)) resolvedShot = 'closeup';
+      else if (camId === 'cam1' && /전주|엔딩|전체|풀샷/.test(label)) resolvedShot = 'wide';
+    }
+
+    const updated = upsertCameraCueAtTime(studioState.cueSheet.cameraCues, {
+      markerId: marker.id,
+      timeSec: marker.timeSec,
+      camId,
+      shotId: resolvedShot,
+      transition: transition || 'cut',
+      label: marker.label,
+      note: '기점 마커 배정',
+    });
+    studioState.cueSheet.cameraCues = updated;
+    const assignedCue = updated.find((c) => c.markerId === marker.id) || null;
+
+    const prevPgm = studioState.pgmCam;
+    if (transition === 'mix' && prevPgm !== camId) {
+      multiview.triggerMixTransition(450);
+    }
+    studioState.pgmCam = camId;
+    studioState.activeCam = camId;
+    const camCfg = studioState.cameras.find((c) => c.id === camId);
+    if (resolvedShot && camCfg) applyShotToCam(camCfg, resolvedShot);
+    lastTriggeredCamCueId = assignedCue?.id || null;
+    camCueIoMessage = `${formatTimecode(marker.timeSec)} "${marker.label}" → ${camId.toUpperCase()} 지정`;
+
+    saveStudioState();
+    syncEngines();
+    syncDockCamClassesLite();
+    syncDockTabCounts();
+    if (dockTab === 'cam_cue') {
+      refreshMarkerListDom();
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = camCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return assignedCue;
+  }
+
+  function autoAssignMarkerCameras({ mode = autoAssignMode, overwrite = false } = {}) {
+    studioState.cueSheet.cameraCues = autoAssignCamerasToMarkers(
+      studioState.cueSheet.markers,
+      studioState.cueSheet.cameraCues,
+      { mode, overwrite },
+    );
+    camCueIoMessage = overwrite
+      ? `전체 기점(${studioState.cueSheet.markers.length}개) 기준으로 카메라 큐를 새로 배치했어요.`
+      : `비어 있는 기점에 카메라(${mode === 'smart' ? '스마트 추천' : mode})를 자동 배치했어요.`;
+    lastTriggeredCamCueId = null;
+    if (studioState.cueSheet.autoFollowCam) {
+      evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+    }
+    saveStudioState();
+    syncDockTabCounts();
+    if (dockTab === 'cam_cue') {
+      refreshMarkerListDom();
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = camCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return studioState.cueSheet.cameraCues;
+  }
+
+  function autoAssignMarkerLighting({ overwrite = false } = {}) {
+    studioState.cueSheet.lightingCues = autoAssignLightingToMarkers(
+      studioState.cueSheet.markers,
+      studioState.cueSheet.lightingCues,
+      { overwrite },
+    );
+    lightCueIoMessage = overwrite
+      ? '음악 기점 기준으로 조명 큐를 새로 배치했어요.'
+      : '음악 기점을 참고해 조명 큐를 보충했어요.';
+    lastTriggeredLightCueId = null;
+    if (studioState.cueSheet.autoFollowLight) {
+      evaluateCueTimelines(getCurrentTimeSec(), { force: true });
+    }
+    saveStudioState();
+    syncDockTabCounts();
+    if (dockTab === 'light_cue') {
+      refreshLightCueListDom();
+      const msgEl = document.getElementById('lightCueIoMsg');
+      if (msgEl) msgEl.textContent = lightCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return studioState.cueSheet.lightingCues;
+  }
+
+  function recordCameraCue(camId, { shotId = punchShotId, transition = punchTransition, label = '', note = '카메라 기록' } = {}) {
+    if (!['cam1', 'cam2', 'cam3'].includes(camId)) return null;
+    const rawT = Math.round(getCurrentTimeSec() * 10) / 10;
+    const snapMk = studioState.cueSheet.snapToMarker
+      ? findNearestMarker(studioState.cueSheet.markers, rawT, 0.4)
+      : null;
+    const timeSec = snapMk ? snapMk.timeSec : rawT;
+    const resolvedLabel = String(label || '').trim()
+      || (snapMk ? snapMk.label : `라이브 전환 · ${camId.toUpperCase()}`);
+
+    const updated = upsertCameraCueAtTime(studioState.cueSheet.cameraCues, {
+      markerId: snapMk ? snapMk.id : null,
+      timeSec,
+      camId,
+      shotId: shotId || '',
+      transition: transition || 'cut',
+      label: resolvedLabel,
+      note: snapMk ? `${note} (기점 스냅)` : note,
+    });
+    studioState.cueSheet.cameraCues = updated;
+    const savedCue = updated.find(
+      (c) => (snapMk && c.markerId === snapMk.id) || Math.abs(c.timeSec - timeSec) <= 0.25,
+    ) || null;
+
+    const prevPgm = studioState.pgmCam;
+    if (transition === 'mix' && prevPgm !== camId) {
+      multiview.triggerMixTransition(450);
+    }
+    studioState.pgmCam = camId;
+    studioState.activeCam = camId;
+    const camCfg = studioState.cameras.find((c) => c.id === camId);
+    if (shotId && camCfg) applyShotToCam(camCfg, shotId);
+    lastTriggeredCamCueId = savedCue?.id || null;
+    camCueIoMessage = `${formatTimecode(timeSec)} ${camId.toUpperCase()} 카메라 큐 기록${snapMk ? ' (기점 스냅)' : ''}`;
+
+    saveStudioState();
+    syncEngines();
+    syncDockCamClassesLite();
+    syncDockTabCounts();
+    if (dockTab === 'cam_cue') {
+      refreshMarkerListDom();
+      refreshCamCueListDom();
+      const msgEl = document.getElementById('camCueIoMsg');
+      if (msgEl) msgEl.textContent = camCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return savedCue;
+  }
+
+  function recordLightingCue(presetId = null, { label = '', houseLevel = null, haze = null, applyNow = true } = {}) {
+    const fallbackPreset = studioState.lighting.presetId && LIGHTING_PRESETS[studioState.lighting.presetId]
+      ? studioState.lighting.presetId
+      : 'rehearsal';
+    const resolvedPreset = presetId && LIGHTING_PRESETS[presetId] ? presetId : fallbackPreset;
+    const rawT = Math.round(getCurrentTimeSec() * 10) / 10;
+    const snapMk = studioState.cueSheet.snapToMarker
+      ? findNearestMarker(studioState.cueSheet.markers, rawT, 0.4)
+      : null;
+    const timeSec = snapMk ? snapMk.timeSec : rawT;
+    const presetTitle = LIGHTING_PRESETS[resolvedPreset]?.name || resolvedPreset;
+    const resolvedLabel = String(label || '').trim()
+      || (snapMk ? `${snapMk.label} · ${presetTitle}` : presetTitle);
+
+    const updated = upsertLightingCueAtTime(studioState.cueSheet.lightingCues, {
+      markerId: snapMk ? snapMk.id : null,
+      timeSec,
+      lightingPreset: resolvedPreset,
+      houseLevel,
+      haze,
+      label: resolvedLabel,
+      note: snapMk ? '조명 기록 (기점 스냅)' : '조명 기록',
+    });
+    studioState.cueSheet.lightingCues = updated;
+    const savedCue = updated.find(
+      (c) => (snapMk && c.markerId === snapMk.id) || Math.abs(c.timeSec - timeSec) <= 0.25,
+    ) || null;
+
+    if (applyNow) {
+      applyLightingPresetSilent(resolvedPreset, { houseLevel, haze });
+    } else {
+      saveStudioState();
+    }
+    lastTriggeredLightCueId = savedCue?.id || null;
+    lightCueIoMessage = `${formatTimecode(timeSec)} "${presetTitle}" 조명 큐 기록`;
+
+    saveStudioState();
+    syncDockTabCounts();
+    if (dockTab === 'light_cue') {
+      refreshLightCueListDom();
+      const msgEl = document.getElementById('lightCueIoMsg');
+      if (msgEl) msgEl.textContent = lightCueIoMessage;
+    }
+    if (isCueTab()) drawWaveformCanvas();
+    updateTransportUi();
+    return savedCue;
+  }
+
+  function renderMarkerListMarkup() {
+    const markers = studioState.cueSheet.markers || [];
+    const curT = getCurrentTimeSec();
+    const near = findNearestMarker(markers, curT, 0.4);
+    const studioMode = isStudio();
+    if (!markers.length) {
+      return '<div style="font-size:11.5px;color:#8f98a8;padding:6px">마킹된 기점이 없습니다. 재생 중 <b>M</b> 키 또는 <b>+ 기점</b>을 눌러 구간을 찍어 보세요.</div>';
+    }
+    return markers.map((m) => {
+      const assigned = findCueForMarker(m);
+      const activeCam = assigned?.camId || '';
       return `
-        <div class="cue-item ${active && active.id === c.id ? 'active' : ''}" data-cueid="${c.id}">
-          <span class="cue-item-time">${formatTimecode(c.timeSec, { showTenths: true })}</span>
-          <span class="cue-cam-pill ${c.camId}">${c.camId.toUpperCase()}</span>
-          <div class="cue-item-body">
-            <span class="cue-item-label">${c.label}</span>
-            <span class="cue-item-sub">${tags}</span>
+        <div class="marker-item ${near && near.id === m.id ? 'near' : ''}" data-markerid="${m.id}">
+          <button class="marker-time-btn" data-mkseek="${m.id}" title="해당 기점으로 이동">${formatTimecode(m.timeSec, { showTenths: true })}</button>
+          <input type="text" class="marker-label-input" data-mklabel="${m.id}" value="${escHtml(m.label)}" maxlength="40" ${studioMode ? '' : 'readonly'}>
+          <div class="marker-cam-btns">
+            ${studioMode ? `
+              <button class="marker-cam-chip cam1 ${activeCam === 'cam1' ? 'assigned' : ''}" data-mkcam="${m.id}:cam1" title="CAM 1 지정">1</button>
+              <button class="marker-cam-chip cam2 ${activeCam === 'cam2' ? 'assigned' : ''}" data-mkcam="${m.id}:cam2" title="CAM 2 지정">2</button>
+              <button class="marker-cam-chip cam3 ${activeCam === 'cam3' ? 'assigned' : ''}" data-mkcam="${m.id}:cam3" title="CAM 3 지정">3</button>
+            ` : `<span class="cue-cam-pill ${activeCam || 'cam1'}" style="opacity:${activeCam ? 1 : 0.35}">${activeCam ? activeCam.toUpperCase() : '-'}</span>`}
           </div>
-          ${studioMode ? `<button class="cue-del-btn" data-cuedel="${c.id}" title="큐 삭제">×</button>` : '<span></span>'}
+          ${studioMode ? `<button class="cue-del-btn" data-mkdel="${m.id}" title="기점 삭제">×</button>` : '<span></span>'}
         </div>
       `;
     }).join('');
   }
 
-  function bindCueListEvents() {
-    const listEl = document.getElementById('cueList');
+  function bindMarkerListEvents() {
+    const listEl = document.getElementById('markerList');
     if (!listEl) return;
-    listEl.querySelectorAll('.cue-item').forEach((row) => {
-      row.addEventListener('click', (e) => {
-        if (e.target.closest('[data-cuedel]')) return;
-        const cue = studioState.cueSheet.cues.find((x) => x.id === row.dataset.cueid);
-        if (!cue) return;
-        seekTo(cue.timeSec, { applyCue: true });
+    listEl.querySelectorAll('[data-mkseek]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mk = studioState.cueSheet.markers.find((x) => x.id === btn.dataset.mkseek);
+        if (mk) seekTo(mk.timeSec, { applyCue: true });
       });
     });
-    listEl.querySelectorAll('[data-cuedel]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        studioState.cueSheet.cues = studioState.cueSheet.cues.filter((x) => x.id !== btn.dataset.cuedel);
+    listEl.querySelectorAll('[data-mklabel]').forEach((inp) => {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') inp.blur();
+      });
+      inp.addEventListener('change', () => {
+        const mk = studioState.cueSheet.markers.find((x) => x.id === inp.dataset.mklabel);
+        if (!mk) return;
+        const oldLabel = mk.label;
+        const nextLabel = inp.value.trim().slice(0, 40) || oldLabel;
+        mk.label = nextLabel;
+        inp.value = nextLabel;
+        studioState.cueSheet.cameraCues.forEach((c) => {
+          if (c.markerId === mk.id && c.label === oldLabel) c.label = nextLabel;
+        });
         saveStudioState();
-        refreshCueListDom();
+        refreshCamCueListDom();
+        updateTransportUi();
+      });
+    });
+    listEl.querySelectorAll('[data-mkcam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [markerId, camId] = btn.dataset.mkcam.split(':');
+        assignCameraToMarker(markerId, camId);
+      });
+    });
+    listEl.querySelectorAll('[data-mkdel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.mkdel;
+        studioState.cueSheet.markers = studioState.cueSheet.markers.filter((m) => m.id !== id);
+        studioState.cueSheet.cameraCues.forEach((c) => { if (c.markerId === id) c.markerId = null; });
+        saveStudioState();
+        refreshMarkerListDom();
         drawWaveformCanvas();
         updateTransportUi();
       });
     });
   }
 
-  function refreshCueListDom() {
-    const listEl = document.getElementById('cueList');
+  function refreshMarkerListDom() {
+    const listEl = document.getElementById('markerList');
     if (!listEl) return;
-    listEl.innerHTML = renderCueListMarkup();
-    bindCueListEvents();
+    listEl.innerHTML = renderMarkerListMarkup();
+    bindMarkerListEvents();
+    const countEl = document.getElementById('markerCountBadge');
+    if (countEl) countEl.textContent = `${studioState.cueSheet.markers.length}개`;
+    const legendEl = document.getElementById('waveMarkerLegendCount');
+    if (legendEl) legendEl.textContent = `◆ 음악 기점 (${studioState.cueSheet.markers.length})`;
   }
 
-  function recordLiveSwitchCue(camId) {
-    const t = Math.round(getCurrentTimeSec() * 10) / 10;
-    const preset = studioState.lighting.presetId && studioState.lighting.presetId !== 'custom'
-      ? studioState.lighting.presetId
-      : '';
-    const existingIdx = studioState.cueSheet.cues.findIndex((c) => Math.abs(c.timeSec - t) < 0.15);
-    const nextCue = normalizeCue({
-      id: existingIdx >= 0 ? studioState.cueSheet.cues[existingIdx].id : `rec_${Date.now().toString(36)}`,
-      timeSec: t,
-      camId,
-      shotId: '',
-      lightingPreset: preset,
-      transition: 'cut',
-      label: `라이브 전환 · ${camId.toUpperCase()}`,
-      note: 'REC 기록',
-    }, studioState.cueSheet.cues.length);
-    if (existingIdx >= 0) studioState.cueSheet.cues[existingIdx] = nextCue;
-    else studioState.cueSheet.cues.push(nextCue);
-    studioState.cueSheet.cues = sortCues(studioState.cueSheet.cues);
-    lastTriggeredCueId = nextCue.id;
-    saveStudioState();
-    refreshCueListDom();
-    drawWaveformCanvas();
-    updateTransportUi();
+  function renderCamCueListMarkup() {
+    const cues = studioState.cueSheet.cameraCues || [];
+    const curT = getCurrentTimeSec();
+    const active = findActiveCue(cues, curT);
+    const studioMode = isStudio();
+    if (!cues.length) {
+      return '<div style="font-size:12px;color:#8f98a8;padding:8px">카메라 큐가 없습니다. 위 기점 버튼 [1][2][3]이나 빠른 기록을 눌러 추가하세요.</div>';
+    }
+    return cues.map((c) => {
+      const tags = [
+        c.shotId ? (SHOT_NAMES[c.shotId] || c.shotId) : '',
+        c.transition === 'mix' ? '디졸브' : '컷',
+        c.note || '',
+      ].filter(Boolean).join(' · ');
+      return `
+        <div class="cue-item ${active && active.id === c.id ? 'active' : ''}" data-cueid="${c.id}">
+          <span class="cue-item-time">${formatTimecode(c.timeSec, { showTenths: true })}</span>
+          <button class="cue-cam-pill ${c.camId}" data-camcycle="${c.id}" ${studioMode ? '' : 'disabled'} title="${studioMode ? '클릭하여 카메라 1→2→3 변경' : ''}">${c.camId.toUpperCase()}</button>
+          <div class="cue-item-body">
+            <span class="cue-item-label">${escHtml(c.label)}</span>
+            <span class="cue-item-sub">${escHtml(tags)}</span>
+          </div>
+          ${studioMode ? `<button class="cue-del-btn" data-camcuedel="${c.id}" title="카메라 큐 삭제">×</button>` : '<span></span>'}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function bindCamCueListEvents() {
+    const listEl = document.getElementById('camCueList');
+    if (!listEl) return;
+    listEl.querySelectorAll('.cue-item').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-camcuedel]') || e.target.closest('[data-camcycle]')) return;
+        const cue = studioState.cueSheet.cameraCues.find((x) => x.id === row.dataset.cueid);
+        if (cue) seekTo(cue.timeSec, { applyCue: true });
+      });
+    });
+    listEl.querySelectorAll('[data-camcycle]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!isStudio()) return;
+        const cue = studioState.cueSheet.cameraCues.find((x) => x.id === btn.dataset.camcycle);
+        if (!cue) return;
+        cue.camId = CAM_CYCLE[cue.camId] || 'cam1';
+        saveStudioState();
+        applyCameraCueAction(cue, { triggerMix: false });
+        refreshCamCueListDom();
+        refreshMarkerListDom();
+        drawWaveformCanvas();
+        updateTransportUi();
+      });
+    });
+    listEl.querySelectorAll('[data-camcuedel]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        studioState.cueSheet.cameraCues = studioState.cueSheet.cameraCues.filter((x) => x.id !== btn.dataset.camcuedel);
+        saveStudioState();
+        syncDockTabCounts();
+        refreshCamCueListDom();
+        refreshMarkerListDom();
+        drawWaveformCanvas();
+        updateTransportUi();
+      });
+    });
+  }
+
+  function refreshCamCueListDom() {
+    const listEl = document.getElementById('camCueList');
+    if (!listEl) return;
+    listEl.innerHTML = renderCamCueListMarkup();
+    bindCamCueListEvents();
+    const countEl = document.getElementById('camCueCount');
+    if (countEl) countEl.textContent = `${studioState.cueSheet.cameraCues.length}개`;
+  }
+
+  function renderLightCueListMarkup() {
+    const cues = studioState.cueSheet.lightingCues || [];
+    const curT = getCurrentTimeSec();
+    const active = findActiveCue(cues, curT);
+    const studioMode = isStudio();
+    if (!cues.length) {
+      return '<div style="font-size:12px;color:#8f98a8;padding:8px">조명 큐가 없습니다. 위 조명 씬 버튼이나 아래 추가 폼으로 등록하세요.</div>';
+    }
+    return cues.map((c) => {
+      const presetName = LIGHTING_PRESETS[c.lightingPreset]?.name || c.lightingPreset;
+      const tags = [
+        c.houseLevel !== null ? `하우스 ${Math.round(c.houseLevel * 100)}%` : '',
+        c.haze !== null ? `헤이즈 ${Math.round(c.haze * 100)}%` : '',
+        c.note || '',
+      ].filter(Boolean).join(' · ') || '조명 씬 프리셋 전환';
+      return `
+        <div class="cue-item light-row ${active && active.id === c.id ? 'active' : ''}" data-cueid="${c.id}">
+          <span class="cue-item-time">${formatTimecode(c.timeSec, { showTenths: true })}</span>
+          <span class="cue-light-pill ${c.lightingPreset}">${escHtml(presetName)}</span>
+          <div class="cue-item-body">
+            <span class="cue-item-label">${escHtml(c.label)}</span>
+            <span class="cue-item-sub">${escHtml(tags)}</span>
+          </div>
+          ${studioMode ? `<button class="cue-del-btn" data-lightcuedel="${c.id}" title="조명 큐 삭제">×</button>` : '<span></span>'}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function bindLightCueListEvents() {
+    const listEl = document.getElementById('lightCueList');
+    if (!listEl) return;
+    listEl.querySelectorAll('.cue-item').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-lightcuedel]')) return;
+        const cue = studioState.cueSheet.lightingCues.find((x) => x.id === row.dataset.cueid);
+        if (cue) seekTo(cue.timeSec, { applyCue: true });
+      });
+    });
+    listEl.querySelectorAll('[data-lightcuedel]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        studioState.cueSheet.lightingCues = studioState.cueSheet.lightingCues.filter((x) => x.id !== btn.dataset.lightcuedel);
+        saveStudioState();
+        syncDockTabCounts();
+        refreshLightCueListDom();
+        drawWaveformCanvas();
+        updateTransportUi();
+      });
+    });
+  }
+
+  function refreshLightCueListDom() {
+    const listEl = document.getElementById('lightCueList');
+    if (!listEl) return;
+    listEl.innerHTML = renderLightCueListMarkup();
+    bindLightCueListEvents();
+    const countEl = document.getElementById('lightCueCount');
+    if (countEl) countEl.textContent = `${studioState.cueSheet.lightingCues.length}개`;
+  }
+
+  function renderCueAudioHeaderMarkup({ tabKind }) {
+    const autoCam = studioState.cueSheet.autoFollowCam;
+    const autoLight = studioState.cueSheet.autoFollowLight;
+    return `
+      <h3>원음 트랙 · 3트랙 파형 (카메라 / 기점 / 조명)</h3>
+      <div class="cue-row">
+        <button id="cueUploadAudioBtn">원음 파일 올리기</button>
+        <button id="cueDemoAudioBtn" class="sec-on">데모 원음(48초)</button>
+        <select id="cueRateSel" title="재생 속도">
+          <option value="0.75" ${playbackRate === 0.75 ? 'selected' : ''}>0.75x</option>
+          <option value="1" ${playbackRate === 1 ? 'selected' : ''}>1.0x</option>
+          <option value="1.25" ${playbackRate === 1.25 ? 'selected' : ''}>1.25x</option>
+        </select>
+        <button id="cueMuteBtn" class="${audioMuted ? 'on' : ''}">${audioMuted ? '음소거됨' : '소리 켜짐'}</button>
+        <input type="file" id="cueAudioFileInput" accept="audio/*" hidden>
+      </div>
+      <div class="cue-track-name" id="cueTrackName">${audioLoaded ? escHtml(audioTrackLabel) : '원음 없음 · 가상 타이머로 시뮬레이션 가능'}</div>
+
+      <div class="cue-wave-wrap">
+        <canvas id="cueWaveCanvas" title="클릭하거나 끌어서 재생 위치 이동"></canvas>
+        <div class="cue-wave-legend">
+          <span>상단: 카메라</span>
+          <span id="waveMarkerLegendCount" style="color:#6ee7b7">◆ 음악 기점 (${studioState.cueSheet.markers.length})</span>
+          <span>하단: 조명</span>
+        </div>
+      </div>
+
+      <div class="cue-row">
+        <button id="cuePlayBtn" class="${playing ? 'on' : ''}">${playing ? '일시정지' : '재생'}</button>
+        <button id="cueRewindBtn">처음</button>
+        ${tabKind === 'cam_cue' ? `
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:#cbd2df;cursor:pointer">
+            <input type="checkbox" id="cueAutoFollowCamChk" ${autoCam ? 'checked' : ''}> 카메라 자동 추적
+          </label>
+        ` : `
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:#cbd2df;cursor:pointer">
+            <input type="checkbox" id="cueAutoFollowLightChk" ${autoLight ? 'checked' : ''}> 조명 자동 추적
+          </label>
+        `}
+      </div>
+    `;
+  }
+
+  function bindCueAudioHeaderEvents({ tabKind }) {
+    const audioInp = document.getElementById('cueAudioFileInput');
+    document.getElementById('cueUploadAudioBtn').addEventListener('click', () => audioInp.click());
+    audioInp.addEventListener('change', () => {
+      const f = audioInp.files?.[0];
+      if (f) loadUserAudioFile(f);
+      audioInp.value = '';
+    });
+    document.getElementById('cueDemoAudioBtn').addEventListener('click', () => loadDemoAudioTrack());
+    document.getElementById('cueRateSel').addEventListener('change', (e) => {
+      playbackRate = Number(e.target.value) || 1;
+      audioEl.playbackRate = playbackRate;
+    });
+    document.getElementById('cueMuteBtn').addEventListener('click', () => {
+      audioMuted = !audioMuted;
+      audioEl.muted = audioMuted;
+      renderDock();
+    });
+    document.getElementById('cuePlayBtn').addEventListener('click', () => togglePlayback());
+    document.getElementById('cueRewindBtn').addEventListener('click', () => {
+      pausePlayback();
+      seekTo(0, { applyCue: true });
+    });
+    if (tabKind === 'cam_cue') {
+      document.getElementById('cueAutoFollowCamChk').addEventListener('change', (e) => {
+        studioState.cueSheet.autoFollowCam = e.target.checked;
+        saveStudioState();
+      });
+    } else {
+      document.getElementById('cueAutoFollowLightChk').addEventListener('change', (e) => {
+        studioState.cueSheet.autoFollowLight = e.target.checked;
+        saveStudioState();
+      });
+    }
+
+    const waveCanvas = document.getElementById('cueWaveCanvas');
+    let waveScrub = false;
+    const seekFromPointer = (ev) => {
+      const r = waveCanvas.getBoundingClientRect();
+      const ratio = clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1);
+      seekTo(ratio * getCueDurationSec(), { applyCue: true });
+    };
+    waveCanvas.addEventListener('pointerdown', (ev) => {
+      waveScrub = true;
+      waveCanvas.setPointerCapture(ev.pointerId);
+      seekFromPointer(ev);
+    });
+    waveCanvas.addEventListener('pointermove', (ev) => {
+      if (waveScrub) seekFromPointer(ev);
+    });
+    waveCanvas.addEventListener('pointerup', () => { waveScrub = false; });
   }
 
   function renderDock() {
     if (!dockEl) return;
+    const prevScrollEl = document.getElementById('dockScrollArea');
+    const prevScrollTop = prevScrollEl && lastRenderedDockTab === dockTab ? prevScrollEl.scrollTop : 0;
+    lastRenderedDockTab = dockTab;
+
     const cam = activeCamCfg();
     const pgmCam = studioState.cameras.find((c) => c.id === studioState.pgmCam) || studioState.cameras[0];
     const studioMode = isStudio();
@@ -1076,15 +1720,15 @@ export function createStudioController({
     const durT = getCueDurationSec();
 
     dockEl.innerHTML = `
-      <div class="dock-head">
-        <div style="display:flex;align-items:center;gap:8px">
-          <h2>멀티뷰 모니터</h2>
-          <span class="dock-role ${studioMode ? 'studio' : 'team'}">${studioMode ? '방송실 컨트롤' : '화각 확인 전용'}</span>
+      <div class="dock-top-fixed">
+        <div class="dock-head">
+          <div style="display:flex;align-items:center;gap:8px">
+            <h2>멀티뷰 모니터</h2>
+            <span class="dock-role ${studioMode ? 'studio' : 'team'}">${studioMode ? '방송실 컨트롤' : '화각 확인 전용'}</span>
+          </div>
+          <button id="dockCloseBtn">닫기</button>
         </div>
-        <button id="dockCloseBtn">닫기</button>
-      </div>
 
-      <div class="dock-body">
         <div class="pgm-wrap">
           <div class="pgm-head">
             <span class="pgm-title">주요 화각 · ${pgmCam.label} (${pgmCam.name})</span>
@@ -1117,13 +1761,18 @@ export function createStudioController({
             <span class="cue-time" id="cueTimeText">${formatTimecode(curT, { showTenths: true })} / ${formatTimecode(durT, { showTenths: true })}</span>
             <span class="cue-active-title" id="cueActiveTitle">대기 중</span>
           </div>
+          ${studioMode ? `<button id="cueMiniMarkerBtn" class="cue-mini-marker-btn" title="현재 시점에 음악 기점 마킹 (M)">+ 기점(M)</button>` : ''}
           <span class="cue-next-badge" id="cueNextBadge">다음 큐</span>
         </div>
 
         <div class="dock-tabs">
-          <button data-docktab="ptz" class="${dockTab === 'ptz' ? 'tab-on' : ''}">PTZ · 화각/심도</button>
-          <button data-docktab="cue" class="${dockTab === 'cue' ? 'tab-on' : ''}">음악 · 큐시트 (${studioState.cueSheet.cues.length})</button>
+          <button data-docktab="ptz" class="${dockTab === 'ptz' ? 'tab-on' : ''}">PTZ · 화각</button>
+          <button data-docktab="cam_cue" class="${dockTab === 'cam_cue' ? 'tab-on' : ''}">카메라 큐 (${studioState.cueSheet.cameraCues.length})</button>
+          <button data-docktab="light_cue" class="${dockTab === 'light_cue' ? 'tab-on' : ''}">조명 큐 (${studioState.cueSheet.lightingCues.length})</button>
         </div>
+      </div>
+
+      <div class="dock-scroll-area" id="dockScrollArea">
 
         ${dockTab === 'ptz' ? `
           <div class="optics-card" id="opticsExplainCard"></div>
@@ -1241,88 +1890,175 @@ export function createStudioController({
               </div>
             </div>
           `}
-        ` : `
+        ` : dockTab === 'cam_cue' ? `
           <div class="cue-panel">
-            <h3>원음 트랙 · 파형 시뮬레이션</h3>
-            <div class="cue-row">
-              <button id="cueUploadAudioBtn">원음 파일 올리기</button>
-              <button id="cueDemoAudioBtn" class="sec-on">데모 원음(48초)</button>
-              <select id="cueRateSel" title="재생 속도">
-                <option value="0.75" ${playbackRate === 0.75 ? 'selected' : ''}>0.75x</option>
-                <option value="1" ${playbackRate === 1 ? 'selected' : ''}>1.0x</option>
-                <option value="1.25" ${playbackRate === 1.25 ? 'selected' : ''}>1.25x</option>
-              </select>
-              <button id="cueMuteBtn" class="${audioMuted ? 'on' : ''}">${audioMuted ? '음소거됨' : '소리 켜짐'}</button>
-              <input type="file" id="cueAudioFileInput" accept="audio/*" hidden>
-            </div>
-            <div class="cue-track-name" id="cueTrackName">${audioLoaded ? audioTrackLabel : '원음 없음 · 가상 타이머로 큐시트 시뮬레이션 가능'}</div>
-
-            <div class="cue-wave-wrap">
-              <canvas id="cueWaveCanvas" title="클릭하거나 끌어서 재생 위치 이동"></canvas>
-            </div>
-
-            <div class="cue-row">
-              <button id="cuePlayBtn" class="${playing ? 'on' : ''}">${playing ? '일시정지' : '재생'}</button>
-              <button id="cueRewindBtn">처음</button>
-              <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd2df;cursor:pointer">
-                <input type="checkbox" id="cueAutoFollowChk" ${studioState.cueSheet.autoFollow ? 'checked' : ''}> 자동 큐 추적
-              </label>
-              ${studioMode ? `<button id="cueRecBtn" class="${recording ? 'on' : ''}">${recording ? '● REC 기록 중' : '스위칭 기록 (REC)'}</button>` : ''}
-            </div>
-
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px">
-              <h3>큐시트 (${studioState.cueSheet.cues.length}개)</h3>
-              <span style="font-size:11px;color:#8f98a8">항목 클릭 시 해당 시점 이동</span>
-            </div>
-            <div class="cue-list" id="cueList">${renderCueListMarkup()}</div>
+            ${renderCueAudioHeaderMarkup({ tabKind: 'cam_cue' })}
 
             ${studioMode ? `
-              <div style="border-top:1px solid #2b303a;padding-top:8px">
-                <h3 style="margin-bottom:6px">현재 시점에 큐 추가</h3>
+              <div class="cue-subbox">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                  <h3 style="margin:0">빠른 카메라 기록</h3>
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#cbd2df;cursor:pointer">
+                      <input type="checkbox" id="cueSnapMarkerChk" ${studioState.cueSheet.snapToMarker ? 'checked' : ''}> 기점 스냅
+                    </label>
+                    <button id="cueRecBtn" class="${recording ? 'on' : ''}">${recording ? '● REC 중' : 'REC (1·2·3키)'}</button>
+                  </div>
+                </div>
+                <div class="cue-row">
+                  <button id="btnDropMarker" class="sec-on">◆ 지금 기점 마킹 (M)</button>
+                  <select id="punchTransSel" title="전환 방식">
+                    <option value="cut" ${punchTransition === 'cut' ? 'selected' : ''}>컷 (Cut)</option>
+                    <option value="mix" ${punchTransition === 'mix' ? 'selected' : ''}>디졸브 (Mix)</option>
+                  </select>
+                  <select id="punchShotSel" title="기본 샷">
+                    <option value="">샷 유지</option>
+                    ${SHOT_PRESETS.map((sp) => `<option value="${sp.id}" ${punchShotId === sp.id ? 'selected' : ''}>${sp.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="cam-punch-grid">
+                  <button class="cam-punch-btn cam1" data-punchcam="cam1">[1] CAM 1 기록</button>
+                  <button class="cam-punch-btn cam2" data-punchcam="cam2">[2] CAM 2 기록</button>
+                  <button class="cam-punch-btn cam3" data-punchcam="cam3">[3] CAM 3 기록</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="cue-subbox">
+              <div class="cue-subhead">
+                <h3>음악 기점 마커 <span id="markerCountBadge" style="color:#6ee7b7;font-size:11px">${studioState.cueSheet.markers.length}개</span></h3>
+                ${studioMode ? `
+                  <div class="cue-subhead-actions">
+                    <select id="markerPatternSel" title="자동 카메라 배치 패턴">
+                      <option value="smart" ${autoAssignMode === 'smart' ? 'selected' : ''}>스마트 추천</option>
+                      <option value="cycle123" ${autoAssignMode === 'cycle123' ? 'selected' : ''}>1→2→3 순환</option>
+                      <option value="alternate12" ${autoAssignMode === 'alternate12' ? 'selected' : ''}>1↔2 교대</option>
+                      <option value="alternate13" ${autoAssignMode === 'alternate13' ? 'selected' : ''}>1↔3 교대</option>
+                    </select>
+                    <button id="btnAutoCamAssign" class="sec-on" title="미지정 기점에만 자동 카메라 배치">자동 배치</button>
+                    <button id="btnAutoCamOverwrite" title="모든 기점을 새 패턴으로 다시 배치">재배치</button>
+                  </div>
+                ` : ''}
+              </div>
+              <div class="marker-list" id="markerList">${renderMarkerListMarkup()}</div>
+            </div>
+
+            <div class="cue-subbox">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <h3 style="margin:0">카메라 큐시트 <span id="camCueCount" style="color:#93c5fd;font-size:11px">${studioState.cueSheet.cameraCues.length}개</span></h3>
+                <span style="font-size:10.5px;color:#8f98a8">행: 이동 · 배지: 캠 순환</span>
+              </div>
+              <div class="cue-list" id="camCueList">${renderCamCueListMarkup()}</div>
+            </div>
+
+            ${studioMode ? `
+              <div class="cue-subbox">
+                <h3 style="margin:0">수동 카메라 큐 추가 / 가져오기</h3>
                 <div class="cue-add-grid">
-                  <input type="text" id="cueAddTime" value="${formatTimecode(curT, { showTenths: true })}" placeholder="00:12.5">
-                  <select id="cueAddCam">
+                  <input type="text" id="camCueAddTime" value="${formatTimecode(curT, { showTenths: true })}" placeholder="00:12.5">
+                  <select id="camCueAddCam">
                     <option value="cam1" ${studioState.pgmCam === 'cam1' ? 'selected' : ''}>CAM 1 (메인)</option>
                     <option value="cam2" ${studioState.pgmCam === 'cam2' ? 'selected' : ''}>CAM 2 (좌측)</option>
                     <option value="cam3" ${studioState.pgmCam === 'cam3' ? 'selected' : ''}>CAM 3 (우측)</option>
                   </select>
-                  <select id="cueAddShot">
+                  <select id="camCueAddShot">
                     <option value="">샷 유지</option>
                     ${SHOT_PRESETS.map((sp) => `<option value="${sp.id}">${sp.name}</option>`).join('')}
                   </select>
-                  <select id="cueAddLight">
-                    <option value="">조명 유지</option>
-                    ${Object.values(LIGHTING_PRESETS).map((lp) => `<option value="${lp.id}">${lp.name}</option>`).join('')}
-                  </select>
-                  <select id="cueAddTrans">
+                  <select id="camCueAddTrans">
                     <option value="cut">컷 전환 (Cut)</option>
                     <option value="mix">디졸브 (Mix)</option>
                   </select>
-                  <input type="text" id="cueAddLabel" maxlength="40" placeholder="큐 이름 (예: 2절 솔로)">
+                  <input type="text" id="camCueAddLabel" style="grid-column:span 2" maxlength="40" placeholder="카메라 큐 이름 (예: 2절 솔로)">
                 </div>
-                <div class="cue-row" style="margin-top:6px">
-                  <button id="cueAddSubmit" class="sec-on">큐 추가</button>
-                  <button id="cuePasteToggleBtn">${showCuePaste ? '붙여넣기 닫기' : '텍스트/CSV 붙여넣기'}</button>
-                  <button id="cueFileImportBtn">파일(.csv/.json)</button>
-                  <button id="cueCsvExportBtn">CSV 저장</button>
-                  <button id="cueSampleResetBtn">샘플 복원</button>
-                  <input type="file" id="cueSheetFileInput" accept=".csv,.txt,.json,text/csv,application/json" hidden>
+                <div class="cue-row">
+                  <button id="camCueAddSubmit" class="sec-on">카메라 큐 추가</button>
+                  <button id="camCuePasteToggleBtn">${showCamPaste ? '붙여넣기 닫기' : '텍스트/CSV 붙여넣기'}</button>
+                  <button id="camCueFileImportBtn">파일(.csv/.json)</button>
+                  <button id="camCueCsvExportBtn">카메라 CSV 저장</button>
+                  <button id="camCueSampleResetBtn">샘플 복원</button>
+                  <input type="file" id="camCueFileInput" accept=".csv,.txt,.json,text/csv,application/json" hidden>
                 </div>
-                ${showCuePaste ? `
-                  <div class="cue-paste-box" style="margin-top:6px">
-                    <div style="font-size:11px;color:#9ba3b2">형식: <code>시간, 카메라, 샷, 조명, 전환(cut/mix), 제목</code> (또는 JSON)</div>
-                    <textarea id="cuePasteArea" placeholder="00:00, CAM1, 풀샷, 따뜻한 음악회, cut, 전주 오픈&#10;00:08.5, CAM2, 피아노, 따뜻한 음악회, mix, 피아노 반주&#10;00:22, CAM3, 클로즈업, 솔로 포커스 스팟, mix, 독창 클로즈업"></textarea>
+                ${showCamPaste ? `
+                  <div class="cue-paste-box">
+                    <div style="font-size:11px;color:#9ba3b2">형식: <code>시간, 카메라, 샷, 전환(cut/mix), 제목</code></div>
+                    <textarea id="camCuePasteArea" placeholder="00:00, CAM1, 풀샷, cut, 전주 오픈&#10;00:07.5, CAM2, 피아노, mix, 피아노 반주"></textarea>
                     <div class="cue-row">
-                      <button id="cuePasteApplyBtn" class="sec-on">큐시트 적용</button>
+                      <button id="camCuePasteApplyBtn" class="sec-on">카메라 큐 적용</button>
                     </div>
                   </div>
                 ` : ''}
-                ${cueIoMessage ? `<div style="font-size:11.5px;color:#93c5fd;margin-top:4px">${cueIoMessage}</div>` : ''}
+                ${camCueIoMessage ? `<div id="camCueIoMsg" style="font-size:11.5px;color:#93c5fd">${escHtml(camCueIoMessage)}</div>` : '<div id="camCueIoMsg" style="font-size:11.5px;color:#93c5fd"></div>'}
               </div>
             ` : `
               <div class="ptz-locked">
-                <b>큐시트 편집·REC 기록은 방송실 스튜디오팀 전용이에요.</b><br>
-                재생 버튼을 눌러 음악 구간별로 카메라 화각이 어떻게 바뀌는지 미리 확인해 보세요.
+                <b>카메라 큐 편집은 방송실 스튜디오팀 전용이에요.</b><br>
+                재생 버튼을 눌러 음악 기점에 맞춰 카메라 화각이 어떻게 바뀌는지 확인해 보세요.
+              </div>
+            `}
+          </div>
+        ` : `
+          <div class="cue-panel">
+            ${renderCueAudioHeaderMarkup({ tabKind: 'light_cue' })}
+
+            ${studioMode ? `
+              <div class="cue-subbox">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                  <h3 style="margin:0">빠른 조명 큐 기록</h3>
+                  <button id="btnAutoLightAssign" title="음악 기점 이름 기준으로 조명 큐 자동 보충">기점 조명 자동 배치</button>
+                </div>
+                <div class="cue-row">
+                  <button id="btnRecordCurrentLight" class="sec-on">현재 조명 상태 기록</button>
+                </div>
+                <div class="light-preset-grid">
+                  ${Object.values(LIGHTING_PRESETS).map((lp) => `
+                    <button data-punchlight="${lp.id}">${lp.name} 기록</button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="cue-subbox">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <h3 style="margin:0">조명 큐시트 <span id="lightCueCount" style="color:#fbbf24;font-size:11px">${studioState.cueSheet.lightingCues.length}개</span></h3>
+                <span style="font-size:10.5px;color:#8f98a8">카메라 큐와 독립 실행</span>
+              </div>
+              <div class="cue-list" id="lightCueList">${renderLightCueListMarkup()}</div>
+            </div>
+
+            ${studioMode ? `
+              <div class="cue-subbox">
+                <h3 style="margin:0">수동 조명 큐 추가 / 가져오기</h3>
+                <div class="cue-add-grid">
+                  <input type="text" id="lightCueAddTime" value="${formatTimecode(curT, { showTenths: true })}" placeholder="00:14.0">
+                  <select id="lightCueAddPreset">
+                    ${Object.values(LIGHTING_PRESETS).map((lp) => `<option value="${lp.id}" ${studioState.lighting.presetId === lp.id ? 'selected' : ''}>${lp.name}</option>`).join('')}
+                  </select>
+                  <input type="text" id="lightCueAddLabel" style="grid-column:span 2" maxlength="40" placeholder="조명 큐 이름 (예: 솔로 스팟 집중)">
+                </div>
+                <div class="cue-row">
+                  <button id="lightCueAddSubmit" class="sec-on">조명 큐 추가</button>
+                  <button id="lightCuePasteToggleBtn">${showLightPaste ? '붙여넣기 닫기' : '텍스트/CSV 붙여넣기'}</button>
+                  <button id="lightCueFileImportBtn">파일(.csv/.json)</button>
+                  <button id="lightCueCsvExportBtn">조명 CSV 저장</button>
+                  <button id="lightCueSampleResetBtn">샘플 복원</button>
+                  <input type="file" id="lightCueFileInput" accept=".csv,.txt,.json,text/csv,application/json" hidden>
+                </div>
+                ${showLightPaste ? `
+                  <div class="cue-paste-box">
+                    <div style="font-size:11px;color:#9ba3b2">형식: <code>시간, 조명프리셋, 제목</code></div>
+                    <textarea id="lightCuePasteArea" placeholder="00:00, 따뜻한 음악회, 전주 오픈&#10;00:14, 방송 중계 표준, 합창 밝기 전환&#10;00:21.5, 솔로 포커스 스팟, 솔로 핀스팟"></textarea>
+                    <div class="cue-row">
+                      <button id="lightCuePasteApplyBtn" class="sec-on">조명 큐 적용</button>
+                    </div>
+                  </div>
+                ` : ''}
+                ${lightCueIoMessage ? `<div id="lightCueIoMsg" style="font-size:11.5px;color:#fcd34d">${escHtml(lightCueIoMessage)}</div>` : '<div id="lightCueIoMsg" style="font-size:11.5px;color:#fcd34d"></div>'}
+              </div>
+            ` : `
+              <div class="ptz-locked">
+                <b>조명 큐 편집은 방송실 스튜디오팀 전용이에요.</b><br>
+                재생 버튼을 눌러 음악 구간별 조명 변화를 미리 확인해 보세요.
               </div>
             `}
           </div>
@@ -1343,8 +2079,12 @@ export function createStudioController({
       updatePadKnob();
     }
     updateTransportUi();
-    if (dockTab === 'cue') {
+    if (isCueTab()) {
       drawWaveformCanvas();
+    }
+    const scrollArea = document.getElementById('dockScrollArea');
+    if (scrollArea && prevScrollTop > 0) {
+      scrollArea.scrollTop = prevScrollTop;
     }
 
     document.getElementById('dockCloseBtn').addEventListener('click', () => setMonitorOpen(false));
@@ -1360,6 +2100,10 @@ export function createStudioController({
     });
 
     document.getElementById('cueMiniPlayBtn').addEventListener('click', () => togglePlayback());
+    const miniMarkerBtn = document.getElementById('cueMiniMarkerBtn');
+    if (miniMarkerBtn) {
+      miniMarkerBtn.addEventListener('click', () => dropMusicMarker());
+    }
 
     dockEl.querySelectorAll('[data-guide]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1376,135 +2120,201 @@ export function createStudioController({
       });
     });
 
-    if (dockTab === 'cue') {
-      const audioInp = document.getElementById('cueAudioFileInput');
-      document.getElementById('cueUploadAudioBtn').addEventListener('click', () => audioInp.click());
-      audioInp.addEventListener('change', () => {
-        const f = audioInp.files?.[0];
-        if (f) loadUserAudioFile(f);
-        audioInp.value = '';
-      });
-      document.getElementById('cueDemoAudioBtn').addEventListener('click', () => loadDemoAudioTrack());
-      document.getElementById('cueRateSel').addEventListener('change', (e) => {
-        playbackRate = Number(e.target.value) || 1;
-        audioEl.playbackRate = playbackRate;
-      });
-      document.getElementById('cueMuteBtn').addEventListener('click', () => {
-        audioMuted = !audioMuted;
-        audioEl.muted = audioMuted;
-        renderDock();
-      });
-      document.getElementById('cuePlayBtn').addEventListener('click', () => togglePlayback());
-      document.getElementById('cueRewindBtn').addEventListener('click', () => {
-        pausePlayback();
-        seekTo(0, { applyCue: true });
-      });
-      document.getElementById('cueAutoFollowChk').addEventListener('change', (e) => {
-        studioState.cueSheet.autoFollow = e.target.checked;
-        saveStudioState();
-      });
-
-      const waveCanvas = document.getElementById('cueWaveCanvas');
-      let waveScrub = false;
-      const seekFromPointer = (ev) => {
-        const r = waveCanvas.getBoundingClientRect();
-        const ratio = clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1);
-        seekTo(ratio * getCueDurationSec(), { applyCue: true });
-      };
-      waveCanvas.addEventListener('pointerdown', (ev) => {
-        waveScrub = true;
-        waveCanvas.setPointerCapture(ev.pointerId);
-        seekFromPointer(ev);
-      });
-      waveCanvas.addEventListener('pointermove', (ev) => {
-        if (waveScrub) seekFromPointer(ev);
-      });
-      waveCanvas.addEventListener('pointerup', () => { waveScrub = false; });
-
-      bindCueListEvents();
+    if (dockTab === 'cam_cue') {
+      bindCueAudioHeaderEvents({ tabKind: 'cam_cue' });
+      bindMarkerListEvents();
+      bindCamCueListEvents();
 
       if (studioMode) {
+        document.getElementById('cueSnapMarkerChk').addEventListener('change', (e) => {
+          studioState.cueSheet.snapToMarker = e.target.checked;
+          saveStudioState();
+        });
         document.getElementById('cueRecBtn').addEventListener('click', () => {
           recording = !recording;
           if (recording && !playing) startPlayback();
           renderDock();
         });
+        document.getElementById('btnDropMarker').addEventListener('click', () => dropMusicMarker());
+        document.getElementById('punchTransSel').addEventListener('change', (e) => { punchTransition = e.target.value; });
+        document.getElementById('punchShotSel').addEventListener('change', (e) => { punchShotId = e.target.value; });
+        dockEl.querySelectorAll('[data-punchcam]').forEach((btn) => {
+          btn.addEventListener('click', () => recordCameraCue(btn.dataset.punchcam));
+        });
 
-        document.getElementById('cueAddSubmit').addEventListener('click', () => {
-          const parsedT = parseTimecode(document.getElementById('cueAddTime').value);
+        document.getElementById('markerPatternSel').addEventListener('change', (e) => { autoAssignMode = e.target.value; });
+        document.getElementById('btnAutoCamAssign').addEventListener('click', () => autoAssignMarkerCameras({ overwrite: false }));
+        document.getElementById('btnAutoCamOverwrite').addEventListener('click', () => autoAssignMarkerCameras({ overwrite: true }));
+
+        document.getElementById('camCueAddSubmit').addEventListener('click', () => {
+          const parsedT = parseTimecode(document.getElementById('camCueAddTime').value);
           const timeSec = parsedT === null ? Math.round(getCurrentTimeSec() * 10) / 10 : parsedT;
-          const nextCue = normalizeCue({
-            id: `cue_${Date.now().toString(36)}`,
+          const nextCue = normalizeCameraCue({
+            id: `camcue_${Date.now().toString(36)}`,
             timeSec,
-            camId: document.getElementById('cueAddCam').value,
-            shotId: document.getElementById('cueAddShot').value,
-            lightingPreset: document.getElementById('cueAddLight').value,
-            transition: document.getElementById('cueAddTrans').value,
-            label: document.getElementById('cueAddLabel').value.trim(),
-          }, studioState.cueSheet.cues.length);
-          studioState.cueSheet.cues = sortCues([...studioState.cueSheet.cues, nextCue]);
-          cueIoMessage = `${formatTimecode(timeSec)} 큐를 추가했어요.`;
+            camId: document.getElementById('camCueAddCam').value,
+            shotId: document.getElementById('camCueAddShot').value,
+            transition: document.getElementById('camCueAddTrans').value,
+            label: document.getElementById('camCueAddLabel').value.trim(),
+          }, studioState.cueSheet.cameraCues.length);
+          studioState.cueSheet.cameraCues = sortCameraCues([...studioState.cueSheet.cameraCues, nextCue]);
+          camCueIoMessage = `${formatTimecode(timeSec)} 카메라 큐를 추가했어요.`;
           saveStudioState();
           renderDock();
         });
 
-        document.getElementById('cuePasteToggleBtn').addEventListener('click', () => {
-          showCuePaste = !showCuePaste;
+        document.getElementById('camCuePasteToggleBtn').addEventListener('click', () => {
+          showCamPaste = !showCamPaste;
           renderDock();
         });
-
-        const pasteApply = document.getElementById('cuePasteApplyBtn');
+        const pasteApply = document.getElementById('camCuePasteApplyBtn');
         if (pasteApply) {
           pasteApply.addEventListener('click', () => {
-            const raw = document.getElementById('cuePasteArea').value;
-            const res = parseCueSheetText(raw);
+            const res = parseCameraCueText(document.getElementById('camCuePasteArea').value);
             if (!res.cues.length) {
-              cueIoMessage = res.errors[0] || '인식된 큐가 없습니다. 형식을 확인해 주세요.';
+              camCueIoMessage = res.errors[0] || '인식된 카메라 큐가 없습니다.';
               renderDock();
               return;
             }
-            studioState.cueSheet.cues = res.cues;
-            cueIoMessage = `${res.cues.length}개 큐를 적용했어요.${res.errors.length ? ' (' + res.errors[0] + ')' : ''}`;
-            showCuePaste = false;
+            studioState.cueSheet.cameraCues = res.cues;
+            camCueIoMessage = `${res.cues.length}개 카메라 큐를 적용했어요.`;
+            showCamPaste = false;
             saveStudioState();
             seekTo(0, { applyCue: true });
             renderDock();
           });
         }
 
-        const cueFileInp = document.getElementById('cueSheetFileInput');
-        document.getElementById('cueFileImportBtn').addEventListener('click', () => cueFileInp.click());
-        cueFileInp.addEventListener('change', async () => {
-          const file = cueFileInp.files?.[0];
+        const camFileInp = document.getElementById('camCueFileInput');
+        document.getElementById('camCueFileImportBtn').addEventListener('click', () => camFileInp.click());
+        camFileInp.addEventListener('change', async () => {
+          const file = camFileInp.files?.[0];
           if (!file) return;
-          const res = parseCueSheetText(await file.text());
+          const res = parseCameraCueText(await file.text());
           if (res.cues.length) {
-            studioState.cueSheet.cues = res.cues;
-            cueIoMessage = `${file.name}에서 ${res.cues.length}개 큐를 불러왔어요.`;
+            studioState.cueSheet.cameraCues = res.cues;
+            camCueIoMessage = `${file.name}에서 ${res.cues.length}개 카메라 큐를 불러왔어요.`;
             saveStudioState();
             seekTo(0, { applyCue: true });
           } else {
-            cueIoMessage = res.errors[0] || '파일에서 큐를 찾지 못했어요.';
+            camCueIoMessage = res.errors[0] || '파일에서 카메라 큐를 찾지 못했어요.';
           }
-          cueFileInp.value = '';
+          camFileInp.value = '';
           renderDock();
         });
 
-        document.getElementById('cueCsvExportBtn').addEventListener('click', () => {
-          const csv = exportCueSheetCsv(studioState.cueSheet.cues);
+        document.getElementById('camCueCsvExportBtn').addEventListener('click', () => {
+          const csv = exportCameraCueCsv(studioState.cueSheet.cameraCues);
           const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = `stage-cuesheet-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.download = `stage-camera-cues-${new Date().toISOString().slice(0, 10)}.csv`;
           a.click();
           URL.revokeObjectURL(a.href);
-          cueIoMessage = '큐시트 CSV 파일을 저장했어요.';
+          camCueIoMessage = '카메라 큐시트 CSV를 저장했어요.';
           renderDock();
         });
 
-        document.getElementById('cueSampleResetBtn').addEventListener('click', () => {
-          studioState.cueSheet.cues = defaultDemoCueSheet();
-          cueIoMessage = '기본 48초 샘플 큐시트(7개 큐)를 복원했어요.';
+        document.getElementById('camCueSampleResetBtn').addEventListener('click', () => {
+          studioState.cueSheet.markers = defaultDemoMarkers();
+          studioState.cueSheet.cameraCues = defaultDemoCameraCues();
+          camCueIoMessage = '기본 기점(7개) 및 카메라 큐 샘플을 복원했어요.';
+          saveStudioState();
+          seekTo(0, { applyCue: true });
+          renderDock();
+        });
+      }
+      return;
+    }
+
+    if (dockTab === 'light_cue') {
+      bindCueAudioHeaderEvents({ tabKind: 'light_cue' });
+      bindLightCueListEvents();
+
+      if (studioMode) {
+        document.getElementById('btnAutoLightAssign').addEventListener('click', () => autoAssignMarkerLighting({ overwrite: false }));
+        document.getElementById('btnRecordCurrentLight').addEventListener('click', () => {
+          recordLightingCue(studioState.lighting.presetId, {
+            houseLevel: studioState.lighting.houseLevel,
+            haze: studioState.lighting.haze,
+            applyNow: false,
+          });
+        });
+        dockEl.querySelectorAll('[data-punchlight]').forEach((btn) => {
+          btn.addEventListener('click', () => recordLightingCue(btn.dataset.punchlight, { applyNow: true }));
+        });
+
+        document.getElementById('lightCueAddSubmit').addEventListener('click', () => {
+          const parsedT = parseTimecode(document.getElementById('lightCueAddTime').value);
+          const timeSec = parsedT === null ? Math.round(getCurrentTimeSec() * 10) / 10 : parsedT;
+          const preset = document.getElementById('lightCueAddPreset').value;
+          const nextCue = normalizeLightingCue({
+            id: `lightcue_${Date.now().toString(36)}`,
+            timeSec,
+            lightingPreset: preset,
+            label: document.getElementById('lightCueAddLabel').value.trim() || (LIGHTING_PRESETS[preset]?.name || preset),
+          }, studioState.cueSheet.lightingCues.length);
+          studioState.cueSheet.lightingCues = sortLightingCues([...studioState.cueSheet.lightingCues, nextCue]);
+          lightCueIoMessage = `${formatTimecode(timeSec)} 조명 큐를 추가했어요.`;
+          saveStudioState();
+          renderDock();
+        });
+
+        document.getElementById('lightCuePasteToggleBtn').addEventListener('click', () => {
+          showLightPaste = !showLightPaste;
+          renderDock();
+        });
+        const pasteApply = document.getElementById('lightCuePasteApplyBtn');
+        if (pasteApply) {
+          pasteApply.addEventListener('click', () => {
+            const res = parseLightingCueText(document.getElementById('lightCuePasteArea').value);
+            if (!res.cues.length) {
+              lightCueIoMessage = res.errors[0] || '인식된 조명 큐가 없습니다.';
+              renderDock();
+              return;
+            }
+            studioState.cueSheet.lightingCues = res.cues;
+            lightCueIoMessage = `${res.cues.length}개 조명 큐를 적용했어요.`;
+            showLightPaste = false;
+            saveStudioState();
+            seekTo(0, { applyCue: true });
+            renderDock();
+          });
+        }
+
+        const lightFileInp = document.getElementById('lightCueFileInput');
+        document.getElementById('lightCueFileImportBtn').addEventListener('click', () => lightFileInp.click());
+        lightFileInp.addEventListener('change', async () => {
+          const file = lightFileInp.files?.[0];
+          if (!file) return;
+          const res = parseLightingCueText(await file.text());
+          if (res.cues.length) {
+            studioState.cueSheet.lightingCues = res.cues;
+            lightCueIoMessage = `${file.name}에서 ${res.cues.length}개 조명 큐를 불러왔어요.`;
+            saveStudioState();
+            seekTo(0, { applyCue: true });
+          } else {
+            lightCueIoMessage = res.errors[0] || '파일에서 조명 큐를 찾지 못했어요.';
+          }
+          lightFileInp.value = '';
+          renderDock();
+        });
+
+        document.getElementById('lightCueCsvExportBtn').addEventListener('click', () => {
+          const csv = exportLightingCueCsv(studioState.cueSheet.lightingCues);
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `stage-lighting-cues-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+          lightCueIoMessage = '조명 큐시트 CSV를 저장했어요.';
+          renderDock();
+        });
+
+        document.getElementById('lightCueSampleResetBtn').addEventListener('click', () => {
+          studioState.cueSheet.lightingCues = defaultDemoLightingCues();
+          lightCueIoMessage = '기본 조명 큐 샘플(5개)을 복원했어요.';
           saveStudioState();
           seekTo(0, { applyCue: true });
           renderDock();
@@ -1666,16 +2476,16 @@ export function createStudioController({
 
   function selectCamera(camId, { setPgm = true } = {}) {
     if (!['cam1', 'cam2', 'cam3'].includes(camId)) return;
+    if (setPgm && recording && isStudio()) {
+      recordCameraCue(camId, { note: 'REC 라이브 기록' });
+      return;
+    }
     studioState.activeCam = camId;
     if (setPgm) studioState.pgmCam = camId;
-    if (setPgm && recording && isStudio()) {
-      recordLiveSwitchCue(camId);
-    } else {
-      saveStudioState();
-    }
+    saveStudioState();
     syncEngines();
     if (studioState.monitorOpen) {
-      if (dockTab === 'cue') syncDockCamClassesLite();
+      if (isCueTab()) syncDockCamClassesLite();
       else renderDock();
     }
   }
@@ -1706,12 +2516,10 @@ export function createStudioController({
         pausePlayback();
       }
       const curT = getCurrentTimeSec();
-      if (studioState.cueSheet.autoFollow) {
-        evaluateCueTimeline(curT);
-      }
+      evaluateCueTimelines(curT);
       if (studioState.monitorOpen) {
         updateTransportUi();
-        if (dockTab === 'cue' && nowSec * 1000 - lastWaveDrawMs > 45) {
+        if (isCueTab() && nowSec * 1000 - lastWaveDrawMs > 45) {
           lastWaveDrawMs = nowSec * 1000;
           drawWaveformCanvas();
         }
@@ -1721,12 +2529,12 @@ export function createStudioController({
     cameraRig.update(dt, nowSec);
     if (studioState.monitorOpen) {
       const tNow = getCurrentTimeSec();
-      const cues = studioState.cueSheet.cues || [];
-      const activeCue = findActiveCue(cues, tNow);
-      const nextInfo = findNextCue(cues, tNow);
+      const camCues = studioState.cueSheet.cameraCues || [];
+      const activeCamCue = findActiveCue(camCues, tNow);
+      const nextInfo = findNextCue(camCues, tNow);
       const cueHud = {
         recording,
-        activeLabel: activeCue ? activeCue.label : '',
+        activeLabel: activeCamCue ? activeCamCue.label : '',
         nextCamLabel: nextInfo ? nextInfo.cue.camId.toUpperCase() : '',
         countdownSec: nextInfo ? nextInfo.inSec : Infinity,
       };
@@ -1835,7 +2643,16 @@ export function createStudioController({
     seekTo,
     loadDemoAudioTrack,
     getCurrentTimeSec,
-    setDockTab: (tab) => { dockTab = tab === 'cue' ? 'cue' : 'ptz'; if (studioState.monitorOpen) renderDock(); },
+    dropMusicMarker,
+    assignCameraToMarker,
+    autoAssignMarkerCameras,
+    autoAssignMarkerLighting,
+    recordCameraCue,
+    recordLightingCue,
+    setDockTab: (tab) => {
+      dockTab = tab === 'light_cue' ? 'light_cue' : (tab === 'cam_cue' || tab === 'cue') ? 'cam_cue' : 'ptz';
+      if (studioState.monitorOpen) renderDock();
+    },
     setRecording: (on) => { recording = Boolean(on); if (recording && !playing) startPlayback(); if (studioState.monitorOpen) renderDock(); },
     get recording() { return recording; },
     get playing() { return playing; },

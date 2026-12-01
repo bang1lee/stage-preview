@@ -102,9 +102,11 @@ python -m http.server 8765
   - `studio/lighting-engine.js` — 무대 트러스 3열, 조명 기구 최대 8대(Spot/Wash/Back/Cyc), 볼류메트릭 빔 콘, 2D 조도 히트맵, 조명 씬 프리셋 5종
   - `studio/camera-rig.js` — PTZ 3채널(`CAM 1~3`), 3D 화각 프러스텀/커버리지, 조이스틱/슬라이더/샷 프리셋/설치 위치 프리셋, 뷰 모듈레이팅
   - `studio/multiview-renderer.js` — 단일 WebGLRenderer 재사용 기반 PGM + CAM 1~3 동시 렌더링, 디졸브(`mix`) 전환, 프레이밍 가이드(삼분할·세이프존·센터·헤드룸·광학/큐 HUD)
-  - `studio/cue-sheet.js` — 시간 코드 파싱, 텍스트/CSV/JSON 큐시트 가져오기·내보내기, 파형 피크 추출, 내장 48초 리허설 데모 원음 WAV 생성기
-  - `studio/studio-ui.js`, `studio/studio.css` — 우측 토글 멀티뷰 모니터 도크(`PTZ · 화각/심도` / `음악 · 큐시트` 탭, 원음 업로드·파형 시크·자동/REC 스위칭 시뮬레이션), 좌측 미니 조명 설계 툴, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
-- **큐시트 텍스트 포맷 예시**: `00:07.5, CAM2, 피아노, 따뜻한 음악회, mix, 피아노 도입 반주` (`Space` 재생/일시정지, `1/2/3` 스위칭 및 `REC` 실시간 기록 지원)
+  - `studio/cue-sheet.js` — 타임코드 파싱, 음악 기점 마커·자동 카메라/조명 배치, 독립 카메라 큐시트 / 조명 큐시트 CSV·JSON 가져오기·내보내기, 파형 피크 추출, 내장 48초 리허설 데모 원음 WAV 생성기
+  - `studio/studio-ui.js`, `studio/studio.css` — 풀-블리드 3D 무대 위 보더리스 반투명 글래스 패널(좌측 접기 지원, 우측 상단 모니터 고정·하단 독립 스크롤, `PTZ · 화각` / `카메라 큐` / `조명 큐` 3탭), 음악 기점 마킹(`M`)·원클릭 `[1][2][3]` 카메라 배정·빠른 펀치인 기록, `stage-studio-v1` 로컬/JSON/URL 해시 공유 저장
+- **큐시트 작업 흐름**:
+  - **음악 기점 마킹 (`M` / `+ 기점`)**: 원음을 들으며 전환 기점을 찍고 기점별 `[1] [2] [3]` 원클릭 지정 또는 `자동 배치`로 카메라 큐를 한 번에 생성(기점 스냅 지원)
+  - **독립 실행**: `카메라 큐`와 `조명 큐`가 각각 별도 CSV/리스트 및 자동 추적 토글로 동작 (`Space` 재생/일시정지, `M` 기점 마킹, `1/2/3` 스위칭 및 `REC` 라이브 기록)
 - **설계/의도 문서**: [docs/intent/studio-lighting-ptz.md](docs/intent/studio-lighting-ptz.md), [docs/architecture-roadmap.md](docs/architecture-roadmap.md)
 
 ## 배포된 GitHub Pages 웹앱 (`bang1lee/stage-preview`)

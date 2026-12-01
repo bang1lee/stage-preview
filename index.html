@@ -11,7 +11,6 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="studio/studio.css?v=20261202a">
 <style>
 :root{
   --bg:#f4f1ec; --panel:#ffffff; --ink:#1f1d1a; --muted:#6b665e; --line:#e3ded5;
@@ -131,6 +130,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
   button.sm{min-width:26px;padding:2px 4px}
 }
 </style>
+<link rel="stylesheet" href="studio/studio.css?v=20261202c">
 <script type="importmap">
 {"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -230,6 +230,7 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
 
   <main id="view">
     <div id="basisNote">참고용 · 방송실은 설문의 배치(A~G)와 합창 형태를 기준으로 준비해요</div>
+    <button id="panelToggle">패널 접기</button>
     <div class="overlay" id="views">
       <button data-view="front">객석 정면</button>
       <button data-view="back">객석 뒤쪽</button>
@@ -237,7 +238,6 @@ body.ro #secPeople,body.ro #secForm,body.ro #secChoir,body.ro #secInst,body.ro #
       <button data-view="side">옆에서</button>
     </div>
     <div id="studioToolbar"></div>
-    <button id="panelToggle">설정 접기</button>
     <div class="overlay" id="status"></div>
     <div class="overlay" id="legend"></div>
     <div id="tip"></div>
@@ -367,10 +367,10 @@ import {
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap, inFormation, visibility, reduceHidden, compareFormations,
 } from './core.js?v=20261201f';
-import { createLightingEngine } from './studio/lighting-engine.js?v=20261202a';
-import { createCameraRig } from './studio/camera-rig.js?v=20261202a';
-import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261202a';
-import { createStudioController } from './studio/studio-ui.js?v=20261202a';
+import { createLightingEngine } from './studio/lighting-engine.js?v=20261202c';
+import { createCameraRig } from './studio/camera-rig.js?v=20261202c';
+import { createMultiviewRenderer } from './studio/multiview-renderer.js?v=20261202c';
+import { createStudioController } from './studio/studio-ui.js?v=20261202c';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -490,7 +490,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.86;
 view.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -508,6 +508,8 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(-4, 14, 12);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.025;
 Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -6, near: 1, far: 40 });
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0xffe2c4, 0.5); fill.position.set(8, 6, 10); scene.add(fill);
@@ -632,7 +634,7 @@ function noise(g, w, h, amount, alpha) {
   // 배경막 (크림색) — 사진 속 지난 행사 글씨는 넣지 않음
   const back = -CFG.TIER_D * CFG.NTIER;
   const drop = new THREE.Mesh(new THREE.PlaneGeometry(CFG.BACKDROP_W, CFG.BACKDROP_H),
-    new THREE.MeshStandardMaterial({ color: 0xf1e3d1, roughness: 1 }));
+    new THREE.MeshStandardMaterial({ color: 0xe5d6c3, roughness: 0.92 }));
   drop.position.set(0, CFG.BACKDROP_H / 2, back - 0.05);
   drop.receiveShadow = true; scene.add(drop);
   // 콘크리트 벽 (배경막 뒤)
@@ -761,8 +763,8 @@ function updateArea() {
 
 // ---------- 사람 ----------
 const PART_COLORS = { U: 0x4fa3a0, P1: 0xd85c5c, P2: 0xe0a33a, P3: 0x4a86d0, S: 0xd85c5c, A: 0x9a7be0, T: 0x47a865, B: 0x4a86d0 };
-const SKIN = new THREE.MeshStandardMaterial({ color: 0xf0c8a4, roughness: 0.7 });
-const HAIR = new THREE.MeshStandardMaterial({ color: 0x2e221c, roughness: 0.8 });
+const SKIN = new THREE.MeshStandardMaterial({ color: 0xe6b892, roughness: 0.52, metalness: 0.02 });
+const HAIR = new THREE.MeshStandardMaterial({ color: 0x2e221c, roughness: 0.48 });
 const EYE = new THREE.MeshBasicMaterial({ color: 0x1a1410 });
 const RING = new THREE.MeshBasicMaterial({ color: 0xffd23f });
 const PIN = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
@@ -778,8 +780,8 @@ function figure(height, gender, color, pid) {
   const neck = H - 2 * r;
   const g = new THREE.Group();
   const meshes = [];
-  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
-  const legMat = new THREE.MeshStandardMaterial({ color: 0x2d2a33, roughness: 0.8 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.68 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2d2a33, roughness: 0.72 });
   const hip = H * 0.47;
   const sw = H * (child ? 0.105 : 0.115);      // 어깨 반폭
   // 다리
@@ -814,7 +816,7 @@ function figure(height, gender, color, pid) {
     const e = new THREE.Mesh(new THREE.SphereGeometry(r * 0.09, 8, 6), EYE);
     e.position.set(sx * r * 0.35, neck + r * 1.1, r * 0.93); g.add(e);
   }
-  meshes.forEach((m) => { m.castShadow = true; m.userData.pid = pid; g.add(m); });
+  meshes.forEach((m) => { m.castShadow = true; m.receiveShadow = true; m.userData.pid = pid; g.add(m); });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.27, 32), RING);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.visible = false; g.add(ring);
   const pin = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.27, 32), PIN);
@@ -939,7 +941,7 @@ function playerFigure(inst, pid) {
   const g = new THREE.Group(); const meshes = [];
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
     const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
-    m.castShadow = true; m.userData.pid = pid; g.add(m); meshes.push(m); return m;
+    m.castShadow = true; m.receiveShadow = true; m.userData.pid = pid; g.add(m); meshes.push(m); return m;
   };
   const standHip = H * 0.47, torsoH = H - 2 * r - standHip - 0.02;
   const hip = inst.seated ? seatH : standHip;
@@ -1408,8 +1410,11 @@ for (const [id, key] of Object.entries(toggles)) {
   });
 }
 $('panelToggle').addEventListener('click', () => {
-  const c = $('app').classList.toggle('collapsed');
-  $('panelToggle').textContent = c ? '설정 열기' : '설정 접기';
+  const app = $('app');
+  const c = app.classList.toggle('left-collapsed');
+  app.classList.toggle('collapsed', c);
+  $('panelToggle').textContent = c ? '패널 열기' : '패널 접기';
+  $('panelToggle').classList.toggle('on', c);
   setTimeout(resize, 50);
 });
 
@@ -1642,6 +1647,11 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON' && studioUI && studioUI.state.monitorOpen && studioUI.isStudio()) {
     studioUI.togglePlayback();
+    e.preventDefault();
+    return;
+  }
+  if (k === 'm' && studioUI && studioUI.state.monitorOpen && studioUI.isStudio()) {
+    studioUI.dropMusicMarker();
     e.preventDefault();
     return;
   }

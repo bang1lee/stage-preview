@@ -21,75 +21,75 @@ export const LIGHTING_PRESETS = {
     id: 'rehearsal',
     name: '기본 리허설',
     desc: '얼굴과 배치를 정확히 확인하는 밝고 균일한 조명',
-    houseLevel: 0.78,
-    haze: 0.14,
+    houseLevel: 0.58,
+    haze: 0.08,
     fixtures: [
-      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.5, 7.2, 6.2], target: [-0.8, 1.3, -1.0], dimmer: 0.72, angleDeg: 38, penumbra: 0.55, kelvin: 5200, gel: null },
-      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.5, 7.2, 6.2], target: [0.8, 1.3, -1.0], dimmer: 0.72, angleDeg: 38, penumbra: 0.55, kelvin: 5200, gel: null },
-      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.65, angleDeg: 58, penumbra: 0.75, kelvin: 5400, gel: null },
-      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.8, 6.6, -3.3], target: [-1.5, 1.3, -0.6], dimmer: 0.35, angleDeg: 40, penumbra: 0.6, kelvin: 5600, gel: null },
-      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.8, 6.6, -3.3], target: [1.5, 1.3, -0.6], dimmer: 0.35, angleDeg: 40, penumbra: 0.6, kelvin: 5600, gel: null },
-      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.4, -3.65], dimmer: 0.35, angleDeg: 70, penumbra: 0.85, kelvin: 4800, gel: null },
+      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.5, 7.2, 6.2], target: [-0.8, 1.3, -1.0], dimmer: 0.58, angleDeg: 38, penumbra: 0.55, kelvin: 5200, gel: null },
+      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.5, 7.2, 6.2], target: [0.8, 1.3, -1.0], dimmer: 0.54, angleDeg: 38, penumbra: 0.55, kelvin: 5200, gel: null },
+      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.45, angleDeg: 58, penumbra: 0.75, kelvin: 5400, gel: null },
+      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.8, 6.6, -3.3], target: [-1.5, 1.3, -0.6], dimmer: 0.38, angleDeg: 40, penumbra: 0.6, kelvin: 5600, gel: null },
+      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.8, 6.6, -3.3], target: [1.5, 1.3, -0.6], dimmer: 0.38, angleDeg: 40, penumbra: 0.6, kelvin: 5600, gel: null },
+      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.4, -3.65], dimmer: 0.28, angleDeg: 70, penumbra: 0.85, kelvin: 4800, gel: null },
     ],
   },
   broadcast: {
     id: 'broadcast',
     name: '방송 중계 표준',
     desc: '카메라 피부톤(5600K)과 입체감 있는 백 림라이트 밸런스',
-    houseLevel: 0.42,
-    haze: 0.22,
+    houseLevel: 0.26,
+    haze: 0.15,
     fixtures: [
-      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.2, 7.2, 6.2], target: [-0.5, 1.4, -1.0], dimmer: 0.92, angleDeg: 36, penumbra: 0.48, kelvin: 5600, gel: null },
-      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.2, 7.2, 6.2], target: [0.5, 1.4, -1.0], dimmer: 0.78, angleDeg: 36, penumbra: 0.48, kelvin: 5600, gel: null },
-      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.1], dimmer: 0.6, angleDeg: 56, penumbra: 0.72, kelvin: 5600, gel: null },
-      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.5, 6.6, -3.3], target: [-1.2, 1.4, -0.5], dimmer: 0.82, angleDeg: 38, penumbra: 0.5, kelvin: 5800, gel: null },
-      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.5, 6.6, -3.3], target: [1.2, 1.4, -0.5], dimmer: 0.82, angleDeg: 38, penumbra: 0.5, kelvin: 5800, gel: null },
-      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.7, angleDeg: 74, penumbra: 0.85, kelvin: 6200, gel: '#6fb6ff' },
+      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.2, 7.2, 6.2], target: [-0.5, 1.4, -1.0], dimmer: 0.78, angleDeg: 36, penumbra: 0.48, kelvin: 5600, gel: null },
+      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.2, 7.2, 6.2], target: [0.5, 1.4, -1.0], dimmer: 0.56, angleDeg: 36, penumbra: 0.48, kelvin: 5600, gel: null },
+      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.1], dimmer: 0.34, angleDeg: 56, penumbra: 0.72, kelvin: 5600, gel: null },
+      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.5, 6.6, -3.3], target: [-1.2, 1.4, -0.5], dimmer: 0.72, angleDeg: 38, penumbra: 0.5, kelvin: 5800, gel: null },
+      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.5, 6.6, -3.3], target: [1.2, 1.4, -0.5], dimmer: 0.72, angleDeg: 38, penumbra: 0.5, kelvin: 5800, gel: null },
+      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.5, angleDeg: 74, penumbra: 0.85, kelvin: 6200, gel: '#6fb6ff' },
     ],
   },
   concert_warm: {
     id: 'concert_warm',
     name: '따뜻한 음악회',
     desc: '3200K 텅스텐 프론트와 골드 림 + 딥블루 배경막',
-    houseLevel: 0.24,
-    haze: 0.34,
+    houseLevel: 0.16,
+    haze: 0.24,
     fixtures: [
-      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.5, 7.2, 6.2], target: [-0.9, 1.3, -1.0], dimmer: 0.88, angleDeg: 38, penumbra: 0.5, kelvin: 3200, gel: null },
-      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.5, 7.2, 6.2], target: [0.9, 1.3, -1.0], dimmer: 0.88, angleDeg: 38, penumbra: 0.5, kelvin: 3200, gel: null },
-      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.45, angleDeg: 58, penumbra: 0.78, kelvin: 3400, gel: null },
-      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.6, 6.6, -3.3], target: [-1.4, 1.4, -0.6], dimmer: 0.9, angleDeg: 36, penumbra: 0.45, kelvin: 2900, gel: '#ffb56b' },
-      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.6, 6.6, -3.3], target: [1.4, 1.4, -0.6], dimmer: 0.9, angleDeg: 36, penumbra: 0.45, kelvin: 2900, gel: '#ffb56b' },
-      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.95, angleDeg: 78, penumbra: 0.85, kelvin: 6500, gel: '#2864ff' },
+      { id: 'fx1', name: '키 좌 (Key L)', type: 'spot', enabled: true, pos: [-5.5, 7.2, 6.2], target: [-0.9, 1.3, -1.0], dimmer: 0.76, angleDeg: 38, penumbra: 0.5, kelvin: 3200, gel: null },
+      { id: 'fx2', name: '키 우 (Key R)', type: 'spot', enabled: true, pos: [5.5, 7.2, 6.2], target: [0.9, 1.3, -1.0], dimmer: 0.6, angleDeg: 38, penumbra: 0.5, kelvin: 3200, gel: null },
+      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.26, angleDeg: 58, penumbra: 0.78, kelvin: 3400, gel: null },
+      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-4.6, 6.6, -3.3], target: [-1.4, 1.4, -0.6], dimmer: 0.74, angleDeg: 36, penumbra: 0.45, kelvin: 2900, gel: '#ffb56b' },
+      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [4.6, 6.6, -3.3], target: [1.4, 1.4, -0.6], dimmer: 0.74, angleDeg: 36, penumbra: 0.45, kelvin: 2900, gel: '#ffb56b' },
+      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.64, angleDeg: 78, penumbra: 0.85, kelvin: 6500, gel: '#2864ff' },
     ],
   },
   solo_focus: {
     id: 'solo_focus',
     name: '솔로 포커스 스팟',
     desc: '주변 암전 후 중앙 독창자/지휘자에게 좁은 핀스팟 집중',
-    houseLevel: 0.1,
-    haze: 0.48,
+    houseLevel: 0.07,
+    haze: 0.34,
     fixtures: [
-      { id: 'fx1', name: '센터 핀스팟 (Solo)', type: 'spot', enabled: true, pos: [-2.8, 7.2, 6.2], target: [0, 1.3, 0.2], dimmer: 1.0, angleDeg: 20, penumbra: 0.35, kelvin: 4800, gel: null },
-      { id: 'fx2', name: '보조 필 (Fill)', type: 'spot', enabled: true, pos: [4.5, 7.2, 6.2], target: [0, 1.3, 0.2], dimmer: 0.42, angleDeg: 26, penumbra: 0.55, kelvin: 5400, gel: null },
-      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: false, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.12, angleDeg: 54, penumbra: 0.8, kelvin: 5200, gel: null },
-      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-3.5, 6.6, -3.3], target: [0, 1.4, 0.0], dimmer: 0.95, angleDeg: 28, penumbra: 0.45, kelvin: 6000, gel: '#6fb6ff' },
-      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [3.5, 6.6, -3.3], target: [0, 1.4, 0.0], dimmer: 0.8, angleDeg: 30, penumbra: 0.45, kelvin: 3200, gel: '#ffb56b' },
-      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.55, angleDeg: 72, penumbra: 0.85, kelvin: 6800, gel: '#2864ff' },
+      { id: 'fx1', name: '센터 핀스팟 (Solo)', type: 'spot', enabled: true, pos: [-2.8, 7.2, 6.2], target: [0, 1.3, 0.2], dimmer: 0.86, angleDeg: 20, penumbra: 0.35, kelvin: 4800, gel: null },
+      { id: 'fx2', name: '보조 필 (Fill)', type: 'spot', enabled: true, pos: [4.5, 7.2, 6.2], target: [0, 1.3, 0.2], dimmer: 0.3, angleDeg: 26, penumbra: 0.55, kelvin: 5400, gel: null },
+      { id: 'fx3', name: '센터 워시 (Wash)', type: 'wash', enabled: false, pos: [0, 7.4, 6.4], target: [0, 1.2, -1.2], dimmer: 0.1, angleDeg: 54, penumbra: 0.8, kelvin: 5200, gel: null },
+      { id: 'fx4', name: '백/림 좌 (Back L)', type: 'back', enabled: true, pos: [-3.5, 6.6, -3.3], target: [0, 1.4, 0.0], dimmer: 0.76, angleDeg: 28, penumbra: 0.45, kelvin: 6000, gel: '#6fb6ff' },
+      { id: 'fx5', name: '백/림 우 (Back R)', type: 'back', enabled: true, pos: [3.5, 6.6, -3.3], target: [0, 1.4, 0.0], dimmer: 0.6, angleDeg: 30, penumbra: 0.45, kelvin: 3200, gel: '#ffb56b' },
+      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.4, angleDeg: 72, penumbra: 0.85, kelvin: 6800, gel: '#2864ff' },
     ],
   },
   dramatic: {
     id: 'dramatic',
     name: '드라마틱 콘서트',
     desc: '시안·앰버 크로스 스팟과 강한 헤이즈 빔 연출',
-    houseLevel: 0.14,
-    haze: 0.62,
+    houseLevel: 0.09,
+    haze: 0.4,
     fixtures: [
-      { id: 'fx1', name: '키 좌 (Amber)', type: 'spot', enabled: true, pos: [-6.0, 7.2, 6.2], target: [0.8, 1.3, -0.8], dimmer: 0.95, angleDeg: 32, penumbra: 0.42, kelvin: 3200, gel: '#ff8a3d' },
-      { id: 'fx2', name: '키 우 (Teal)', type: 'spot', enabled: true, pos: [6.0, 7.2, 6.2], target: [-0.8, 1.3, -0.8], dimmer: 0.9, angleDeg: 32, penumbra: 0.42, kelvin: 6500, gel: '#3ee0d0' },
-      { id: 'fx3', name: '센터 워시 (Face)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.3, -0.9], dimmer: 0.38, angleDeg: 46, penumbra: 0.7, kelvin: 5200, gel: null },
-      { id: 'fx4', name: '백/림 좌 (Violet)', type: 'back', enabled: true, pos: [-4.8, 6.6, -3.3], target: [-1.2, 1.3, -0.6], dimmer: 1.0, angleDeg: 34, penumbra: 0.4, kelvin: 6500, gel: '#b68dff' },
-      { id: 'fx5', name: '백/림 우 (Rose)', type: 'back', enabled: true, pos: [4.8, 6.6, -3.3], target: [1.2, 1.3, -0.6], dimmer: 1.0, angleDeg: 34, penumbra: 0.4, kelvin: 4000, gel: '#ff6f9c' },
-      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.85, angleDeg: 76, penumbra: 0.85, kelvin: 6800, gel: '#2864ff' },
+      { id: 'fx1', name: '키 좌 (Amber)', type: 'spot', enabled: true, pos: [-6.0, 7.2, 6.2], target: [0.8, 1.3, -0.8], dimmer: 0.8, angleDeg: 32, penumbra: 0.42, kelvin: 3200, gel: '#ff8a3d' },
+      { id: 'fx2', name: '키 우 (Teal)', type: 'spot', enabled: true, pos: [6.0, 7.2, 6.2], target: [-0.8, 1.3, -0.8], dimmer: 0.74, angleDeg: 32, penumbra: 0.42, kelvin: 6500, gel: '#3ee0d0' },
+      { id: 'fx3', name: '센터 워시 (Face)', type: 'wash', enabled: true, pos: [0, 7.4, 6.4], target: [0, 1.3, -0.9], dimmer: 0.22, angleDeg: 46, penumbra: 0.7, kelvin: 5200, gel: null },
+      { id: 'fx4', name: '백/림 좌 (Violet)', type: 'back', enabled: true, pos: [-4.8, 6.6, -3.3], target: [-1.2, 1.3, -0.6], dimmer: 0.8, angleDeg: 34, penumbra: 0.4, kelvin: 6500, gel: '#b68dff' },
+      { id: 'fx5', name: '백/림 우 (Rose)', type: 'back', enabled: true, pos: [4.8, 6.6, -3.3], target: [1.2, 1.3, -0.6], dimmer: 0.8, angleDeg: 34, penumbra: 0.4, kelvin: 4000, gel: '#ff6f9c' },
+      { id: 'fx6', name: '배경막 워시 (Cyc)', type: 'cyc', enabled: true, pos: [0, 6.4, -2.5], target: [0, 2.3, -3.65], dimmer: 0.56, angleDeg: 76, penumbra: 0.85, kelvin: 6800, gel: '#2864ff' },
     ],
   },
 };
@@ -370,11 +370,11 @@ export function createLightingEngine({ THREE, scene, houseLights, cfg }) {
     const houseLevel = clamp(Number(currentState.houseLevel ?? 0.75), 0, 1.4);
     const haze = clamp(Number(currentState.haze ?? 0.2), 0, 1);
 
-    // 하우스 조명 보정 (기본 리허설에서는 기존과 비슷한 쾌적한 시인성 유지)
+    // 하우스 조명 보정 (과노출 없이 입체감을 살리는 차분한 기본 조도)
     if (houseLights) {
-      houseLights.hemi.intensity = 0.22 + houseLevel * 0.9;
-      houseLights.sun.intensity = 0.08 + houseLevel * 1.95;
-      houseLights.fill.intensity = 0.05 + houseLevel * 0.58;
+      houseLights.hemi.intensity = 0.14 + houseLevel * 0.48;
+      houseLights.sun.intensity = 0.04 + houseLevel * 1.05;
+      houseLights.fill.intensity = 0.02 + houseLevel * 0.26;
     }
 
     // 배경/안개 톤 계산
@@ -419,13 +419,14 @@ export function createLightingEngine({ THREE, scene, houseLights, cfg }) {
       rig.light.target.position.set(tgt[0], tgt[1], tgt[2]);
       rig.light.target.updateMatrixWorld();
 
-      const typeScale = fx.type === 'wash' ? 145 : fx.type === 'cyc' ? 135 : 215;
+      const typeScale = fx.type === 'wash' ? 62 : fx.type === 'cyc' ? 68 : fx.type === 'back' ? 105 : 95;
       rig.light.color.setHex(colorHex);
       rig.light.intensity = enabled ? dimmer * typeScale : 0;
       rig.light.angle = angleRad * 0.5;
       rig.light.penumbra = penumbra;
       rig.light.distance = 30;
-      rig.light.decay = 1.45;
+      rig.light.decay = 1.65;
+      rig.light.shadow.normalBias = 0.03;
       rig.light.castShadow = enabled && shadowSet.has(fx.id);
 
       rig.housingGroup.position.set(pos[0], pos[1], pos[2]);
@@ -444,7 +445,7 @@ export function createLightingEngine({ THREE, scene, houseLights, cfg }) {
       rig.beamMesh.visible = enabled && haze > 0.02;
       rig.beamMesh.scale.set(coneRadius, coneLen, coneRadius);
       rig.beamMat.uniforms.uColor.value.setHex(colorHex);
-      rig.beamMat.uniforms.uOpacity.value = clamp(dimmer * (0.04 + haze * 0.22), 0, 0.28);
+      rig.beamMat.uniforms.uOpacity.value = clamp(dimmer * (0.018 + haze * 0.11), 0, 0.14);
 
       // 에디터 헬퍼
       const isSelected = fx.id === selectedFixtureId;

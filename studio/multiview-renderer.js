@@ -196,7 +196,7 @@ export function createMultiviewRenderer({ THREE }) {
     pgmCamId,
     targets, // [{ canvas, camId, isPgm }]
     cueHud = null,
-    baseExposure = 1.05,
+    baseExposure = 0.88,
     onBeforeCapture = null,
     onAfterCapture = null,
   }) {
