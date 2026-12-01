@@ -1,0 +1,26 @@
+{
+ "source": "설문 응답",
+ "teams": [
+  {
+   "name": "분당교회학교",
+   "part": "1부",
+   "total": 40,
+   "formation": "E",
+   "choir": "p2"
+  },
+  {
+   "name": "인천 교회학교",
+   "part": "1부",
+   "total": 69,
+   "formation": "F",
+   "choir": "p2"
+  },
+  {
+   "name": "분당 리코더 동호회 (분당교회 성인/어머니/교회학교)",
+   "part": "2부",
+   "total": 22,
+   "formation": "E",
+   "choir": "none"
+  }
+ ]
+}

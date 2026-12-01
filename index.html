@@ -292,7 +292,7 @@ select{font:inherit;padding:5px 6px;border:1px solid var(--line);border-radius:8
       </div>
       <div class="row" id="teamPickRow"><label>팀</label><select id="teamSelect"></select></div>
       <div class="row" id="teamTypeRow"><label>팀 이름</label><input type="text" id="teamInput" maxlength="40" placeholder="예: ○○교회"></div>
-      <label class="toggle" id="teamLoadRow"><input type="checkbox" id="teamLoad" checked> 설문에 적은 배치·합창 형태 불러오기</label>
+      <label class="toggle" id="teamLoadRow"><input type="checkbox" id="teamLoad" checked> 설문에 적은 인원·배치·합창 형태 불러오기</label>
       <p class="hint" id="teamMsg"></p>
       <p class="hint">이 화면에서 고른 배치·인원 같은 사용 기록(팀 이름 포함)은 방송 준비에 참고로 쓰여요. 사람 이름은 보내지 않아요.</p>
       <div class="row"><button class="primary" id="teamGo" disabled>시작하기</button></div>
@@ -335,6 +335,7 @@ let state = DEFAULT();
 const ui = { hidden: true, names: true, heights: false, labels: true, conductor: true, multi: false, grid: false };
 const selected = new Set();
 let lastWarnings = [];
+let teamFill = false; // 설문 인원으로 채웠음 (연령·성별은 임시)
 let suggestion = null; // 가려짐이 더 적은 배치 제안 { formation, hidden, partly }
 
 function addPerson(preset, gender) {
@@ -1078,7 +1079,8 @@ function renderPanel() {
   } else if (suggestion && suggestion.none) {
     sug = `<p class="hint">모두 보이게 하는 자리는 찾지 못했어요. 찾은 만큼만 반영했어요 (가려짐 ${suggestion.curH} · 일부 ${suggestion.curP}).</p>`;
   }
-  $('formNote').innerHTML = sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
+  const fillNote = teamFill ? `<div class="warn">설문에 적은 인원으로 채웠어요. 연령·성별은 임시로 나눠 넣었으니, 위 '1. 인원'에서 실제에 맞게 고쳐 주세요.</div>` : '';
+  $('formNote').innerHTML = fillNote + sug + warns + `<p class="hint">점선 테두리가 인원에 맞는 배치예요. 21~30명은 C와 D 중 편한 쪽을 고르세요.</p>`;
 
   $('choirs').innerHTML = Object.entries(CHOIRS).map(([k, c]) => `<button class="${k === state.choir ? 'on' : ''}" data-choir="${k}">${c.name}</button>`).join('');
   const parts = CHOIRS[state.choir].parts;
@@ -1151,6 +1153,7 @@ $('panel').addEventListener('click', (e) => {
       state.people = state.people.filter((p) => p !== victim); selected.delete(victim.id);
     }
     assignParts(state.people, state.choir);
+    teamFill = false;
     syncAll(); doArrange();
     track('people', { n: state.people.length });
   } else if (d.form) {
@@ -1205,6 +1208,7 @@ $('comp').addEventListener('change', (e) => {
     drop.forEach((id) => selected.delete(id));
   }
   assignParts(state.people, state.choir);
+  teamFill = false;
   syncAll(); doArrange();
   track('people', { n: state.people.length, typed: true });
 });
@@ -1636,13 +1640,11 @@ $('help').addEventListener('click', (e) => { if (e.target === $('help')) $('help
 let tourSeen = false;
 try { tourSeen = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) {}
 let teamList = null; // 설문 응답에서 온 팀 목록
+// 팀 목록: 웹앱이 있으면 응답 시트에서 바로, 없거나 실패하면 teams.json(설문 응답에서 만든 목록)
 async function loadTeams() {
-  if (!APP_URL) return [];
-  try {
-    const r = await fetch(APP_URL + '?action=teams');
-    const j = await r.json();
-    return Array.isArray(j.teams) ? j.teams : [];
-  } catch (e) { return []; }
+  const get = async (url) => { const r = await fetch(url, { cache: 'no-store' }); const j = await r.json(); return Array.isArray(j.teams) ? j.teams : null; };
+  if (APP_URL) { try { const t = await get(APP_URL + '?action=teams'); if (t) return t; } catch (e) {} }
+  try { return (await get('teams.json')) || []; } catch (e) { return []; }
 }
 const OTHER = '__other__';
 function renderTeamPicker() {
@@ -1663,7 +1665,7 @@ function updateTeamForm() {
   $('teamTypeRow').style.display = typing ? '' : 'none';
   const part = document.querySelector('input[name=tpart]:checked').value;
   const t = !typing && v !== '' ? (teamList || []).filter((x) => x.part === part)[+v] : null;
-  $('teamLoadRow').style.display = t && (t.formation || t.choir) ? '' : 'none';
+  $('teamLoadRow').style.display = t && (t.total || t.formation || t.choir) ? '' : 'none';
   $('teamMsg').textContent = t ? `설문 응답: ${t.total ? t.total + '명 · ' : ''}${t.formation ? t.formation + ' 배치 · ' : ''}${t.choir && CHOIRS[t.choir] ? CHOIRS[t.choir].name : ''}`.replace(/ · $/, '') : '';
   $('teamGo').disabled = typing ? !$('teamInput').value.trim() : !t;
 }
@@ -1686,8 +1688,18 @@ $('teamGo').addEventListener('click', () => {
   $('teamModal').hidden = true;
   renderTeamLabel();
   if (t && $('teamLoad').checked) {
+    // 인원: 설문에는 연령·성별이 없어 1부는 초등 저·고학년, 2부는 성인으로 반반 넣음 (팀이 고침)
+    if (t.total > 0) {
+      const n = Math.min(120, t.total);
+      const mix = part === '2부' ? [['k4', 'F'], ['k4', 'M']] : [['k1', 'F'], ['k1', 'M'], ['k2', 'F'], ['k2', 'M']];
+      state.people = []; selected.clear();
+      for (let i = 0; i < n; i++) { const [k, g] = mix[i % mix.length]; addPerson(k, g); }
+      teamFill = true;
+    }
     if (FORMATIONS[t.formation]) state.formation = t.formation;
-    if (CHOIRS[t.choir]) { state.choir = t.choir; assignParts(state.people, state.choir, true); state.people.forEach(rebuildPerson); }
+    if (CHOIRS[t.choir]) state.choir = t.choir;
+    assignParts(state.people, state.choir, true);
+    syncAll();
     doArrange();
   }
   track('team', { fromList: !!t, loaded: !!(t && $('teamLoad').checked), changed: !!prev, surveyTotal: t ? t.total : null });
