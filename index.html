@@ -889,11 +889,13 @@ function placeConductor() {
 // 연주자는 계단 인원에 넣지 않음. 바닥에서 끌어 자유롭게 옮김.
 const INSTRUMENTS = [
   { key: 'violin', name: '바이올린', seated: false },
-  { key: 'flute', name: '플루트', seated: false },
+  { key: 'viola', name: '비올라', seated: false },
+  { key: 'flute', name: '플루트(플룻)', seated: false },
   { key: 'harmonica', name: '하모니카', seated: false },
   { key: 'cello', name: '첼로', seated: true },
   { key: 'guitar', name: '통기타', seated: true },
   { key: 'cajon', name: '카혼·드럼', seated: true },
+  { key: 'timpani', name: '팀파니', seated: false },
   { key: 'keyboard', name: '키보드', seated: false },
   { key: 'other', name: '그 밖의 악기', seated: false },
 ];
@@ -902,9 +904,11 @@ const WOOD = new THREE.MeshStandardMaterial({ color: 0x8a4b22, roughness: 0.45 }
 const METAL = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, roughness: 0.3, metalness: 0.8 });
 const BLACKM = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.4 });
 const KEYS = new THREE.MeshStandardMaterial({ color: 0xf3f0e8 });
+const COPPER = new THREE.MeshStandardMaterial({ color: 0xb06a3b, roughness: 0.3, metalness: 0.7 });
+const DRUMHEAD = new THREE.MeshStandardMaterial({ color: 0xf1ebdd, roughness: 0.6 });
 const PLAYER_CLOTH = new THREE.MeshStandardMaterial({ color: 0x5d6470, roughness: 0.8 });
 const PLAYER_LEG = new THREE.MeshStandardMaterial({ color: 0x2d2a33, roughness: 0.8 });
-const SHARED_MATS = new Set([WOOD, METAL, BLACKM, KEYS, PLAYER_CLOTH, PLAYER_LEG, SKIN, HAIR]);
+const SHARED_MATS = new Set([WOOD, METAL, BLACKM, KEYS, COPPER, DRUMHEAD, PLAYER_CLOTH, PLAYER_LEG, SKIN, HAIR]);
 
 function playerFigure(inst, pid) {
   const H = 1.68, r = H * 0.066, sw = H * 0.115, seatH = 0.46;
@@ -939,9 +943,19 @@ function playerFigure(inst, pid) {
   add(new THREE.SphereGeometry(r * 1.07, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), HAIR, 0, neck + r * 1.06, -r * 0.18);
   const mouthY = neck + r * 0.7;
   // 악기
-  if (inst.key === 'violin') {
-    add(new THREE.BoxGeometry(0.13, 0.04, 0.36), WOOD, -0.12, neck - 0.02, 0.2, 0.25, 0.5, 0.35);
-    add(new THREE.CylinderGeometry(0.004, 0.004, 0.7, 6), METAL, 0.08, neck - 0.08, 0.3, 0, 0, 1.2);
+  if (inst.key === 'violin' || inst.key === 'viola') {
+    const k = inst.key === 'viola' ? 1.18 : 1; // 비올라는 조금 더 큼
+    add(new THREE.BoxGeometry(0.13 * k, 0.045 * k, 0.36 * k), WOOD, -0.12, neck - 0.02, 0.2, 0.25, 0.5, 0.35);
+    add(new THREE.CylinderGeometry(0.004, 0.004, 0.72 * k, 6), METAL, 0.08, neck - 0.08, 0.3, 0, 0, 1.2);
+  } else if (inst.key === 'timpani') {
+    // 큰 북 두 개 (구리 몸통 + 흰 북면) + 북채
+    for (const sx of [-1, 1]) {
+      const bowl = add(new THREE.SphereGeometry(0.34, 22, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), COPPER, sx * 0.4, 0.82, 0.55);
+      bowl.scale.y = 1.3;
+      add(new THREE.CylinderGeometry(0.345, 0.345, 0.02, 24), DRUMHEAD, sx * 0.4, 0.83, 0.55);
+      for (const a of [0, 2.1, 4.2]) add(new THREE.CylinderGeometry(0.015, 0.015, 0.4, 6), METAL, sx * 0.4 + Math.cos(a) * 0.22, 0.2, 0.55 + Math.sin(a) * 0.22);
+    }
+    for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.008, 0.008, 0.38, 6), WOOD, sx * 0.16, neck - torsoH * 0.55, 0.42, -1.1, 0, 0);
   } else if (inst.key === 'flute') {
     add(new THREE.CylinderGeometry(0.012, 0.012, 0.66, 10), METAL, 0.25, mouthY, r * 0.9, 0, 0, Math.PI / 2 - 0.15);
   } else if (inst.key === 'harmonica') {
@@ -957,8 +971,8 @@ function playerFigure(inst, pid) {
     add(new THREE.BoxGeometry(0.9, 0.01, 0.12), KEYS, 0, 0.945, 0.48);
     for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.03, 0.88, 0.03), METAL, sx * 0.35, 0.44, 0.42, 0, 0, sx * 0.25);
   }
-  // 보면대 (키보드는 없음)
-  if (inst.key !== 'keyboard') {
+  // 보면대 (키보드·팀파니는 없음)
+  if (inst.key !== 'keyboard' && inst.key !== 'timpani') {
     const sz = inst.seated ? 0.75 : 0.62;
     add(new THREE.CylinderGeometry(0.012, 0.012, 1.0, 8), BLACKM, 0, 0.5, sz);
     add(new THREE.BoxGeometry(0.46, 0.32, 0.01), BLACKM, 0, 1.08, sz - 0.03, -0.45);

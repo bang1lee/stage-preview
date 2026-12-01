@@ -14,7 +14,7 @@ python -m http.server 8765
 → http://127.0.0.1:8765/  (파일을 바로 열면 모듈이 안 불러와짐)
 
 주소로 설정 넣기: `?n=k4F24,k4M16&f=E&c=p4&view=top&h=1`
-(grid=1: 자리 점 / inst=violin2,cello1 (violin·flute·harmonica·cello·guitar·cajon·keyboard·other) / kf=0: 아이들 앞으로 끄기 / names=이름1,이름2,… / cond=x,z: 지휘자 위치 / n: 연령키+성별+인원, k0 유치부 · k1 초등 저 · k2 초등 고 · k3 중고등 · k4 성인 / f: 배치 / c: unison·p2·p3·p4·none / cm=tall: 가운데 크게 / h=1: 키 표시)
+(grid=1: 자리 점 / inst=violin2,cello1 (violin·viola·flute·harmonica·cello·guitar·cajon·timpani·keyboard·other) / kf=0: 아이들 앞으로 끄기 / names=이름1,이름2,… / cond=x,z: 지휘자 위치 / n: 연령키+성별+인원, k0 유치부 · k1 초등 저 · k2 초등 고 · k3 중고등 · k4 성인 / f: 배치 / c: unison·p2·p3·p4·none / cm=tall: 가운데 크게 / h=1: 키 표시)
 
 ## 자동 배치의 기본 원칙: 가려지는 사람이 없게
 
