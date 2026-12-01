@@ -200,7 +200,7 @@ import {
   CFG, tierTop, colX, tierZ, STAIR_W, FORMATIONS, CHOIRS, PART_NAMES, PRESETS,
   presetByKey, presetHeight, assignParts, arrange, recommendFormation,
   gridPoints, snapToGrid, gridKeyOf, planSwap,
-} from './core.js';
+} from './core.js?v=20261201c';
 
 // ---------- 상태 ----------
 const STORE_KEY = 'stage-sim-v1';
@@ -954,7 +954,8 @@ $('panel').addEventListener('click', (e) => {
     state.people = state.people.filter((p) => !selected.has(p.id)); selected.clear();
     syncAll(); doArrange();
   } else if (b.id === 'rearrange') {
-    doArrange(); track('rearrange');
+    assignParts(state.people, state.choir); // 직접 바꾼 파트는 그대로, 나머지는 규칙대로 다시
+    state.people.forEach(rebuildPerson); doArrange(); track('rearrange');
   } else if (b.id === 'reset') {
     if (!confirm('처음 상태로 돌릴까요? 지금 넣은 인원과 키가 모두 사라져요.')) return;
     selected.clear(); seedDefault(); syncAll(); syncInstruments(); renderInstPanel(); doArrange();
@@ -1322,6 +1323,7 @@ if (query.get('h') === '1') { ui.heights = true; $('tHeight').checked = true; }
 if (query.get('grid') === '1') { ui.grid = true; $('tGrid').checked = true; showGrid(false); }
 resize();
 goView(VIEWS[query.get('view')] ? query.get('view') : 'front', true);
+assignParts(state.people, state.choir); // 저장된 자동 파트를 지금 규칙으로 (직접 바꾼 파트는 유지)
 syncAll();
 syncInstruments(); renderInstPanel();
 const anyManual = state.people.some((p) => p.manual);

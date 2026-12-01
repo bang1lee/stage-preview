@@ -137,3 +137,15 @@ console.log('모든 테스트 통과');
   console.log(' 아이들 앞으로 1단:', r1.sort((a, b) => a.x - b.x).map((p) => (isChild(p) ? '아' : '어') + p.height).join(' '));
 }
 console.log('아이들 앞으로 테스트 통과');
+
+// 9. 성인과 아이(남자아이 포함)가 섞인 팀: 모든 합창 형태·배치에서 아이들이 1단
+{
+  for (const c of ['unison', 'p2', 'p3', 'p4']) for (const f of ['B', 'D']) {
+    const ppl = team([['k0', 'F', 3], ['k1', 'M', 3], ['k4', 'F', 8], ['k4', 'M', 6]]);
+    assignParts(ppl, c, true);
+    arrange(ppl, f, c, 'small', { kidsFront: true });
+    assert.ok(ppl.filter(isChild).every((p) => p.tier === 1), `${c} ${f} 아이들 1단`);
+    if (c === 'p4') assert.ok(ppl.filter(isChild).every((p) => p.part === 'S' || p.part === 'A'), '4부 아이들은 S·A');
+  }
+}
+console.log('섞인 팀 아이들 앞줄 테스트 통과');

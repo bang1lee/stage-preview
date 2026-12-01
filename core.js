@@ -151,15 +151,32 @@ export function assignParts(people, choir, force = false) {
   auto.forEach((p) => { p.partManual = false; });
   if (order.length === 1) { auto.forEach((p) => { p.part = 'U'; }); return; }
   const byId = (a, b) => a.id - b.id;
-  const F = auto.filter((p) => p.gender === 'F').sort(byId);
-  const M = auto.filter((p) => p.gender === 'M').sort(byId);
+  // 높은 소리: 여성과 아이들(남자아이 포함), 낮은 소리: 성인·중고등 남성.
+  // 아이들은 파트마다 고르게 나눔 → 파트마다 센터 쪽에 아이들이 서서 앞줄 가운데에 모임
+  const hi = auto.filter((p) => p.gender === 'F' || isChild(p)).sort(byId);
+  const lo = auto.filter((p) => p.gender === 'M' && !isChild(p)).sort(byId);
+  const fill = (list, parts, targets) => {
+    const left = targets.slice();
+    const kids = list.filter(isChild), adults = list.filter((p) => !isChild(p));
+    let rr = 0;
+    for (const p of kids) {
+      for (let tries = 0; tries < parts.length; tries++, rr++) {
+        const i = rr % parts.length;
+        if (left[i] > 0) { p.part = parts[i]; left[i]--; rr++; break; }
+      }
+    }
+    let i = 0;
+    for (const p of adults) {
+      while (i < parts.length - 1 && left[i] <= 0) i++;
+      p.part = parts[i]; left[i]--;
+    }
+  };
+  const even = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(((i + 1) * n) / k) - Math.floor((i * n) / k));
   if (choir === 'p4') {
-    F.forEach((p, i) => { p.part = i < Math.ceil(F.length / 2) ? 'S' : 'A'; });
-    M.forEach((p, i) => { p.part = i < Math.ceil(M.length / 2) ? 'T' : 'B'; });
+    fill(hi, ['S', 'A'], even(hi.length, 2).reverse()); // 남는 한 명은 S
+    fill(lo, ['T', 'B'], even(lo.length, 2).reverse());
   } else {
-    const list = [...F, ...M];
-    const n = list.length, k = order.length;
-    list.forEach((p, i) => { p.part = order[Math.min(k - 1, Math.floor((i * k) / n))]; });
+    fill([...hi, ...lo], order, even(hi.length + lo.length, order.length));
   }
 }
 
@@ -239,26 +256,36 @@ export function arrange(people, formation, choir, centerMode = 'small', opts = {
   // 줄별 인원 → rows: [{ t, k, blocks: [[파트, 인원], ...] (왼쪽→오른쪽) }]
   const cap = CFG.PER_COL_MAX * ncols;
   const count = (pt) => people.filter((p) => p.part === pt).length;
+  // 아이들 앞으로: 줄마다 아이들 자리를 먼저 나누고 남는 자리를 어른에게
+  const kidsOf = (pt) => (kidsFront ? people.filter((p) => p.part === pt && isChild(p)).length : 0);
+  const adultsOf = (pt) => count(pt) - kidsOf(pt);
+  const sub = (a, b) => a.map((v, i) => v - b[i]);
+  function rowCounts(k, remK, remA) {
+    const w = Math.min(k, remK.reduce((a, b) => a + b, 0));
+    const ck = splitRow(w, remK), ca = splitRow(k - w, remA);
+    return { c: ck.map((v, i) => v + ca[i]), ck, ca };
+  }
   let rows = [];
   for (const z of zones) {
     const sizes = evenSizes(people.filter((p) => z.parts.includes(p.part)).length, z.tiers.length);
-    let rem = z.parts.map(count);
+    let remK = z.parts.map(kidsOf), remA = z.parts.map(adultsOf);
     z.tiers.forEach((t, ri) => {
-      const c = splitRow(sizes[ri], rem);
+      const { c, ck, ca } = rowCounts(sizes[ri], remK, remA);
       rows.push({ t, k: sizes[ri], blocks: z.parts.map((pt, i) => [pt, c[i]]) });
-      rem = rem.map((r, i) => r - c[i]);
+      remK = sub(remK, ck); remA = sub(remA, ca);
     });
   }
   // 4부인데 한 구역이 넘치면: 줄 인원을 고르게 하고 경계 줄을 나눠 씀 (S·T | B·A)
   if (choir === 'p4' && R >= 2 && Math.max(...rows.map((r) => r.k)) > cap) {
     const sizes = evenSizes(people.length, R);
-    let remW = [count('S'), count('A')], remM = [count('T'), count('B')];
-    let womenLeft = remW[0] + remW[1];
+    let remWK = ['S', 'A'].map(kidsOf), remWA = ['S', 'A'].map(adultsOf);
+    let remMK = ['T', 'B'].map(kidsOf), remMA = ['T', 'B'].map(adultsOf);
+    let womenLeft = count('S') + count('A');
     rows = sizes.map((k, ri) => {
       const w = Math.min(k, womenLeft); womenLeft -= w;
-      const cw = splitRow(w, remW), cm = splitRow(k - w, remM);
-      remW = remW.map((r, i) => r - cw[i]); remM = remM.map((r, i) => r - cm[i]);
-      return { t: ri + 1, k, blocks: [['S', cw[0]], ['T', cm[0]], ['B', cm[1]], ['A', cw[1]]] };
+      const W = rowCounts(w, remWK, remWA), M = rowCounts(k - w, remMK, remMA);
+      remWK = sub(remWK, W.ck); remWA = sub(remWA, W.ca); remMK = sub(remMK, M.ck); remMA = sub(remMA, M.ca);
+      return { t: ri + 1, k, blocks: [['S', W.c[0]], ['T', M.c[0]], ['B', M.c[1]], ['A', W.c[1]]] };
     });
     if (rows.some((r) => r.blocks.filter(([, n]) => n > 0).length > 2)) {
       warnings.push('4부 인원이 앞뒤 구역에 다 들어가지 않아, 경계 줄은 남는 소프라노·알토가 양 끝에, 테너·베이스가 가운데에 섭니다.');
